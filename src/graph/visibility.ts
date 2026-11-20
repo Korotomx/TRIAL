@@ -1,6 +1,7 @@
-import type { GraphData, GraphEdge } from '../types/graph'
+import type { GraphData, GraphEdge, GraphNode } from '../types/graph'
 
 export type DetailLevel = 'overview' | 'standard' | 'deep'
+export type MasteryState = GraphNode['mastery']
 
 function buildIncomingMap(graph: GraphData): Map<string, GraphEdge[]> {
   const incoming = new Map<string, GraphEdge[]>()
@@ -96,4 +97,48 @@ export function getHiddenPrereqCount(
     if (!visibleIds.has(id)) count += 1
   }
   return count
+}
+
+export function computeNeededIds(
+  graph: GraphData,
+  mastery: Record<string, MasteryState>,
+): Set<string> {
+  const incoming = buildIncomingMap(graph)
+  const needed = new Set<string>()
+  const goalId = goalIdOf(graph)
+  if (!goalId) return needed
+
+  needed.add(goalId)
+  let queue = [goalId]
+  while (queue.length > 0) {
+    const next: string[] = []
+    for (const id of queue) {
+      for (const edge of incoming.get(id) ?? []) {
+        if (edge.type !== 'requires') continue
+        const prereqId = edge.from
+        if (needed.has(prereqId)) continue
+        if (mastery[prereqId] === 'skip') continue
+        needed.add(prereqId)
+        if (mastery[prereqId] !== 'known') next.push(prereqId)
+      }
+    }
+    queue = next
+  }
+
+  const contextTypes = new Set(['supports', 'contradicts', 'exemplifies'])
+  for (const node of graph.nodes) {
+    if (needed.has(node.id)) continue
+    const hasIncomingRequires = (incoming.get(node.id) ?? []).some(
+      (e) => e.type === 'requires',
+    )
+    if (hasIncomingRequires) continue
+    const supportsNeeded = graph.edges.some(
+      (e) =>
+        e.from === node.id &&
+        contextTypes.has(e.type) &&
+        needed.has(e.to),
+    )
+    if (supportsNeeded) needed.add(node.id)
+  }
+  return needed
 }

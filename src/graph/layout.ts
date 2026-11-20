@@ -1,9 +1,15 @@
 import ELK from 'elkjs/lib/elk.bundled.js'
 import { MarkerType, type Edge, type Node } from '@xyflow/react'
 import type { GraphData, GraphNode } from '../types/graph'
+import type { MasteryState } from './visibility'
 
 export type GraphNodeFlow = Node<
-  { node: GraphNode; hiddenPrereqCount?: number; onExpand?: () => void },
+  {
+    node: GraphNode
+    hiddenPrereqCount?: number
+    onExpand?: () => void
+    masteryState?: MasteryState
+  },
   'graphNode'
 >
 

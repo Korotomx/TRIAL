@@ -5,7 +5,12 @@ interface DetailBarProps {
   onDetailLevelChange: (level: DetailLevel) => void
   onlyMainline: boolean
   onOnlyMainlineChange: (value: boolean) => void
+  knownCount: number
+  skipCount: number
   visibleCount: number
+  canUndo: boolean
+  onUndo: () => void
+  onReset: () => void
 }
 
 const levels: { value: DetailLevel; label: string }[] = [
@@ -19,7 +24,12 @@ export default function DetailBar({
   onDetailLevelChange,
   onlyMainline,
   onOnlyMainlineChange,
+  knownCount,
+  skipCount,
   visibleCount,
+  canUndo,
+  onUndo,
+  onReset,
 }: DetailBarProps) {
   return (
     <div className="flex items-center gap-4 rounded-xl border border-slate-800 bg-slate-900/60 px-4 py-2">
@@ -48,8 +58,23 @@ export default function DetailBar({
         />
         只看主线
       </label>
+      <button
+        type="button"
+        onClick={onUndo}
+        disabled={!canUndo}
+        className="rounded-lg border border-slate-700 px-3 py-1 text-sm text-slate-300 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
+      >
+        撤销
+      </button>
+      <button
+        type="button"
+        onClick={onReset}
+        className="rounded-lg border border-slate-700 px-3 py-1 text-sm text-slate-300 hover:bg-slate-800"
+      >
+        重置
+      </button>
       <span className="ml-auto text-xs text-slate-500">
-        当前 {visibleCount} 个节点
+        已掌握 {knownCount} · 已跳过 {skipCount} · 可见 {visibleCount}
       </span>
     </div>
   )

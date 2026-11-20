@@ -12,9 +12,11 @@ import { layoutGraph, type GraphNodeFlow } from '../graph/layout'
 import { sampleGraph } from '../graph/sample'
 import {
   computeLevels,
+  computeNeededIds,
   getHiddenPrereqCount,
   getVisibleIds,
   type DetailLevel,
+  type MasteryState,
 } from '../graph/visibility'
 import GraphNodeCard from './GraphNode'
 import Inspector from './Inspector'
@@ -31,20 +33,33 @@ export default function Canvas() {
     new Set(),
   )
   const [onlyMainline, setOnlyMainline] = useState(false)
+  const [mastery, setMastery] = useState<Record<string, MasteryState>>(() =>
+    Object.fromEntries(sampleGraph.nodes.map((n) => [n.id, n.mastery])),
+  )
+  const [history, setHistory] = useState<Array<Record<string, MasteryState>>>(
+    [],
+  )
   const rfInstance = useRef<ReactFlowInstance<GraphNodeFlow, Edge> | null>(null)
 
   const levels = useMemo(() => computeLevels(sampleGraph), [])
-  const visibleIds = useMemo(
-    () =>
-      getVisibleIds(
-        sampleGraph,
-        levels,
-        detailLevel,
-        manuallyExpanded,
-        onlyMainline,
-      ),
-    [levels, detailLevel, manuallyExpanded, onlyMainline],
+  const neededIds = useMemo(
+    () => computeNeededIds(sampleGraph, mastery),
+    [mastery],
   )
+  const visibleIds = useMemo(() => {
+    const base = getVisibleIds(
+      sampleGraph,
+      levels,
+      detailLevel,
+      manuallyExpanded,
+      onlyMainline,
+    )
+    return new Set(
+      [...base].filter(
+        (id) => neededIds.has(id) && mastery[id] !== 'skip',
+      ),
+    )
+  }, [levels, detailLevel, manuallyExpanded, onlyMainline, neededIds, mastery])
 
   useEffect(() => {
     let cancelled = false
@@ -77,6 +92,7 @@ export default function Canvas() {
         hiddenPrereqCount: getHiddenPrereqCount(sampleGraph, n.id, visibleIds),
         onExpand: () =>
           setManuallyExpanded((prev) => new Set(prev).add(n.id)),
+        masteryState: mastery[n.id],
       },
     }))
   const displayEdges = allEdges.filter(
@@ -87,6 +103,37 @@ export default function Canvas() {
     setDetailLevel(level)
     setManuallyExpanded(new Set())
   }
+
+  const pushHistory = () => setHistory((prev) => [...prev, mastery])
+
+  const handleToggleKnown = (id: string) => {
+    pushHistory()
+    setMastery({
+      ...mastery,
+      [id]: mastery[id] === 'known' ? 'unknown' : 'known',
+    })
+  }
+
+  const handleMarkSkip = (id: string) => {
+    pushHistory()
+    setMastery({ ...mastery, [id]: 'skip' })
+  }
+
+  const handleUndo = () => {
+    if (history.length === 0) return
+    setMastery(history[history.length - 1])
+    setHistory(history.slice(0, -1))
+  }
+
+  const handleReset = () => {
+    pushHistory()
+    setMastery(
+      Object.fromEntries(sampleGraph.nodes.map((n) => [n.id, 'unknown'])),
+    )
+  }
+
+  const knownCount = Object.values(mastery).filter((m) => m === 'known').length
+  const skipCount = Object.values(mastery).filter((m) => m === 'skip').length
 
   return (
     <div className="flex h-full flex-col gap-3">
@@ -116,14 +163,25 @@ export default function Canvas() {
             </ReactFlow>
           )}
         </div>
-        <Inspector node={selectedNode} onClose={() => setSelectedNodeId(null)} />
+        <Inspector
+          node={selectedNode}
+          onClose={() => setSelectedNodeId(null)}
+          masteryState={selectedNode ? mastery[selectedNode.id] : 'unknown'}
+          onToggleKnown={() => selectedNode && handleToggleKnown(selectedNode.id)}
+          onMarkSkip={() => selectedNode && handleMarkSkip(selectedNode.id)}
+        />
       </div>
       <DetailBar
         detailLevel={detailLevel}
         onDetailLevelChange={handleDetailLevelChange}
         onlyMainline={onlyMainline}
         onOnlyMainlineChange={setOnlyMainline}
+        knownCount={knownCount}
+        skipCount={skipCount}
         visibleCount={visibleIds.size}
+        canUndo={history.length > 0}
+        onUndo={handleUndo}
+        onReset={handleReset}
       />
     </div>
   )

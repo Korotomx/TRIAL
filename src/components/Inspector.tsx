@@ -3,6 +3,7 @@ import type {
   GraphNode,
   NodeType,
 } from '../types/graph'
+import type { MasteryState } from '../graph/visibility'
 
 const typeLabels: Record<NodeType, string> = {
   goal: '目标',
@@ -31,9 +32,18 @@ const statusLabels: Record<DecompositionStatus, string> = {
 interface InspectorProps {
   node: GraphNode | null
   onClose: () => void
+  masteryState: MasteryState
+  onToggleKnown: () => void
+  onMarkSkip: () => void
 }
 
-export default function Inspector({ node, onClose }: InspectorProps) {
+export default function Inspector({
+  node,
+  onClose,
+  masteryState,
+  onToggleKnown,
+  onMarkSkip,
+}: InspectorProps) {
   if (!node) {
     return (
       <aside className="w-80 shrink-0 rounded-xl border border-slate-800 bg-slate-900/60 p-5">
@@ -105,6 +115,29 @@ export default function Inspector({ node, onClose }: InspectorProps) {
           </p>
         </section>
       )}
+
+      <div className="mt-5 flex gap-2 border-t border-slate-800 pt-4">
+        <button
+          type="button"
+          disabled={node.type === 'goal'}
+          onClick={onToggleKnown}
+          className={`flex-1 rounded-lg border px-3 py-1.5 text-sm disabled:cursor-not-allowed disabled:opacity-40 ${
+            masteryState === 'known'
+              ? 'border-green-600 bg-green-900/40 text-green-300 hover:bg-green-900/60'
+              : 'border-slate-600 text-slate-300 hover:bg-slate-800'
+          }`}
+        >
+          {masteryState === 'known' ? '取消已掌握' : '已掌握'}
+        </button>
+        <button
+          type="button"
+          disabled={node.type === 'goal'}
+          onClick={onMarkSkip}
+          className="flex-1 rounded-lg border border-slate-600 px-3 py-1.5 text-sm text-slate-300 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          不学
+        </button>
+      </div>
     </aside>
   )
 }
