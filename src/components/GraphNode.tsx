@@ -16,17 +16,18 @@ function confidenceDotClass(confidence: number): string {
 }
 
 export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlow>) {
-  const { node } = data
+  const { node, hiddenPrereqCount = 0, onExpand } = data
   const barColor = typeBarColors[node.type] ?? '#64748b'
+  const showExpand = hiddenPrereqCount > 0 && node.status === 'structured'
 
   return (
     <div
-      className={`flex h-24 w-[220px] flex-col overflow-hidden rounded-lg border border-slate-700 bg-slate-900 shadow-lg ${
+      className={`relative flex h-24 w-[220px] flex-col rounded-lg border border-slate-700 bg-slate-900 shadow-lg ${
         selected ? 'ring-2 ring-sky-400' : ''
       }`}
     >
       <Handle type="target" position={Position.Bottom} />
-      <div className="h-1 shrink-0" style={{ backgroundColor: barColor }} />
+      <div className="h-1 shrink-0 rounded-t-lg" style={{ backgroundColor: barColor }} />
       <div className="flex min-h-0 flex-1 flex-col px-3 py-1.5">
         <p className="line-clamp-2 text-sm font-medium leading-5 text-slate-100">
           {node.title}
@@ -45,6 +46,18 @@ export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlo
         </div>
       </div>
       <Handle type="source" position={Position.Top} />
+      {showExpand && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation()
+            onExpand?.()
+          }}
+          className="absolute -bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full border border-slate-600 bg-slate-800 px-2 py-0.5 text-[10px] leading-4 text-slate-300 hover:bg-slate-700"
+        >
+          ＋{hiddenPrereqCount} 前置
+        </button>
+      )}
     </div>
   )
 }

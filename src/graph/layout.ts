@@ -2,7 +2,10 @@ import ELK from 'elkjs/lib/elk.bundled.js'
 import { MarkerType, type Edge, type Node } from '@xyflow/react'
 import type { GraphData, GraphNode } from '../types/graph'
 
-export type GraphNodeFlow = Node<{ node: GraphNode }, 'graphNode'>
+export type GraphNodeFlow = Node<
+  { node: GraphNode; hiddenPrereqCount?: number; onExpand?: () => void },
+  'graphNode'
+>
 
 export const NODE_WIDTH = 220
 export const NODE_HEIGHT = 96
