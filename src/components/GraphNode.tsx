@@ -15,12 +15,16 @@ function confidenceDotClass(confidence: number): string {
   return 'bg-gray-500'
 }
 
-export default function GraphNodeCard({ data }: NodeProps<GraphNodeFlow>) {
+export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlow>) {
   const { node } = data
   const barColor = typeBarColors[node.type] ?? '#64748b'
 
   return (
-    <div className="flex h-24 w-[220px] flex-col overflow-hidden rounded-lg border border-slate-700 bg-slate-900 shadow-lg">
+    <div
+      className={`flex h-24 w-[220px] flex-col overflow-hidden rounded-lg border border-slate-700 bg-slate-900 shadow-lg ${
+        selected ? 'ring-2 ring-sky-400' : ''
+      }`}
+    >
       <Handle type="target" position={Position.Bottom} />
       <div className="h-1 shrink-0" style={{ backgroundColor: barColor }} />
       <div className="flex min-h-0 flex-1 flex-col px-3 py-1.5">

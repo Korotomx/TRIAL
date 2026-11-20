@@ -1,0 +1,110 @@
+import type {
+  DecompositionStatus,
+  GraphNode,
+  NodeType,
+} from '../types/graph'
+
+const typeLabels: Record<NodeType, string> = {
+  goal: '目标',
+  claim: '主张',
+  concept: '概念',
+  skill: '技能',
+  evidence: '证据',
+  definition: '定义',
+  example: '示例',
+  counterexample: '反例',
+  question: '问题',
+  external: '外部知识',
+}
+
+const statusLabels: Record<DecompositionStatus, string> = {
+  structured: '可拆解',
+  atomic_definition: '原子定义',
+  atomic_fact: '原子事实',
+  atomic_skill: '原子技能',
+  ill_structured: '结构不良',
+  contested: '有争议',
+  insufficient_source: '源文不足',
+  unknown: '未知',
+}
+
+interface InspectorProps {
+  node: GraphNode | null
+  onClose: () => void
+}
+
+export default function Inspector({ node, onClose }: InspectorProps) {
+  if (!node) {
+    return (
+      <aside className="w-80 shrink-0 rounded-xl border border-slate-800 bg-slate-900/60 p-5">
+        <h2 className="text-sm font-semibold text-slate-200">节点检查器</h2>
+        <p className="mt-3 text-sm text-slate-400">
+          点击任意节点，查看它为什么在这里
+        </p>
+        <ol className="mt-4 list-decimal space-y-2 pl-5 text-xs leading-5 text-slate-500">
+          <li>在画布中点击一个节点卡片</li>
+          <li>这里会显示它的一句话解释、为什么需要、原文出处</li>
+          <li>点击画布空白处或右上角 × 关闭</li>
+        </ol>
+      </aside>
+    )
+  }
+
+  return (
+    <aside className="flex w-80 shrink-0 flex-col overflow-y-auto rounded-xl border border-slate-800 bg-slate-900/60 p-5">
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex flex-wrap gap-1.5">
+          <span className="rounded bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
+            {typeLabels[node.type]}
+          </span>
+          <span className="rounded bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
+            {statusLabels[node.status]}
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="关闭检查器"
+          className="rounded px-1.5 text-lg leading-none text-slate-500 hover:bg-slate-800 hover:text-slate-200"
+        >
+          ×
+        </button>
+      </div>
+
+      <h2 className="mt-3 text-base font-semibold leading-6 text-slate-100">
+        {node.title}
+      </h2>
+      <p className="mt-1 text-sm leading-5 text-slate-400">{node.oneLine}</p>
+
+      <section className="mt-4">
+        <h3 className="text-xs font-medium text-slate-500">为什么需要</h3>
+        <p className="mt-1 text-sm leading-5 text-slate-300">{node.whyNeeded}</p>
+      </section>
+
+      {node.source && (
+        <section className="mt-4">
+          <h3 className="text-xs font-medium text-slate-500">
+            原文 · {node.source.section ?? node.source.docId}
+          </h3>
+          <blockquote className="mt-1 select-text border-l-2 border-slate-700 pl-3 text-sm italic leading-5 text-slate-300">
+            {node.source.quote}
+          </blockquote>
+        </section>
+      )}
+
+      <section className="mt-4 flex items-center gap-4 text-xs text-slate-400">
+        <span>置信度 {(node.confidence * 100).toFixed(0)}%</span>
+        {node.effortMin !== undefined && <span>预计 {node.effortMin} 分钟</span>}
+      </section>
+
+      {node.stopReason && (
+        <section className="mt-4 rounded-lg border border-slate-700 bg-slate-800/50 p-3">
+          <h3 className="text-xs font-medium text-slate-400">为什么到此为止</h3>
+          <p className="mt-1 text-sm leading-5 text-slate-300">
+            {node.stopReason}
+          </p>
+        </section>
+      )}
+    </aside>
+  )
+}
