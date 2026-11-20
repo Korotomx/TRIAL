@@ -1,0 +1,55 @@
+export type NodeType =
+  | 'goal' | 'claim' | 'concept' | 'skill'
+  | 'evidence' | 'definition' | 'example'
+  | 'counterexample' | 'question' | 'external'
+
+export type EdgeType =
+  | 'requires' | 'supports' | 'contradicts' | 'defines'
+  | 'exemplifies' | 'assumes' | 'derives' | 'precedes' | 'thematic'
+
+export type DecompositionStatus =
+  | 'structured' | 'atomic_definition' | 'atomic_fact'
+  | 'atomic_skill' | 'ill_structured' | 'contested'
+  | 'insufficient_source' | 'unknown'
+
+export type Lens = 'argument' | 'concept' | 'method' | 'chronology' | 'theme' | 'critique'
+
+export interface SourceSpan {
+  docId: string
+  page?: number
+  section?: string
+  quote: string
+}
+
+export interface GraphNode {
+  id: string
+  type: NodeType
+  title: string
+  oneLine: string
+  whyNeeded: string
+  source: SourceSpan | null
+  external?: boolean
+  status: DecompositionStatus
+  confidence: number
+  mastery: 'unknown' | 'known' | 'learning' | 'skip'
+  effortMin?: number
+  childrenLoaded: boolean
+  stopReason?: string
+}
+
+export interface GraphEdge {
+  id: string
+  from: string
+  to: string
+  type: EdgeType
+  warrant: string
+  confidence: number
+  required: boolean
+}
+
+export interface GraphData {
+  nodes: GraphNode[]
+  edges: GraphEdge[]
+  target: string
+  lens: Lens
+}
