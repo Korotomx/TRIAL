@@ -22,7 +22,7 @@ export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlo
 
   return (
     <div
-      className={`relative flex h-24 w-[220px] flex-col rounded-lg border border-slate-700 bg-slate-900 shadow-lg ${
+      className={`fade-in relative flex h-24 w-[220px] flex-col rounded-lg border border-slate-700 bg-slate-900 shadow-lg ${
         selected ? 'ring-2 ring-sky-400' : ''
       }`}
     >

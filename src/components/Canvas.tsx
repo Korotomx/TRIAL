@@ -23,8 +23,8 @@ import DetailBar from './DetailBar'
 const nodeTypes = { graphNode: GraphNodeCard }
 
 export default function Canvas() {
-  const [nodes, setNodes] = useState<GraphNodeFlow[]>([])
-  const [edges, setEdges] = useState<Edge[]>([])
+  const [allNodes, setAllNodes] = useState<GraphNodeFlow[]>([])
+  const [allEdges, setAllEdges] = useState<Edge[]>([])
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
   const [detailLevel, setDetailLevel] = useState<DetailLevel>('standard')
   const [manuallyExpanded, setManuallyExpanded] = useState<Set<string>>(
@@ -45,29 +45,19 @@ export default function Canvas() {
       ),
     [levels, detailLevel, manuallyExpanded, onlyMainline],
   )
-  const filteredGraph = useMemo(
-    () => ({
-      ...sampleGraph,
-      nodes: sampleGraph.nodes.filter((n) => visibleIds.has(n.id)),
-      edges: sampleGraph.edges.filter(
-        (e) => visibleIds.has(e.from) && visibleIds.has(e.to),
-      ),
-    }),
-    [visibleIds],
-  )
 
   useEffect(() => {
     let cancelled = false
-    layoutGraph(filteredGraph).then((result) => {
+    layoutGraph(sampleGraph).then((result) => {
       if (cancelled) return
-      setNodes(result.nodes)
-      setEdges(result.edges)
+      setAllNodes(result.nodes)
+      setAllEdges(result.edges)
       requestAnimationFrame(() => rfInstance.current?.fitView())
     })
     return () => {
       cancelled = true
     }
-  }, [filteredGraph])
+  }, [])
 
   useEffect(() => {
     if (selectedNodeId && !visibleIds.has(selectedNodeId)) {
@@ -77,16 +67,21 @@ export default function Canvas() {
 
   const selectedNode =
     sampleGraph.nodes.find((n) => n.id === selectedNodeId) ?? null
-  const displayNodes: GraphNodeFlow[] = nodes.map((n) => ({
-    ...n,
-    selected: n.id === selectedNodeId,
-    data: {
-      ...n.data,
-      hiddenPrereqCount: getHiddenPrereqCount(sampleGraph, n.id, visibleIds),
-      onExpand: () =>
-        setManuallyExpanded((prev) => new Set(prev).add(n.id)),
-    },
-  }))
+  const displayNodes: GraphNodeFlow[] = allNodes
+    .filter((n) => visibleIds.has(n.id))
+    .map((n) => ({
+      ...n,
+      selected: n.id === selectedNodeId,
+      data: {
+        ...n.data,
+        hiddenPrereqCount: getHiddenPrereqCount(sampleGraph, n.id, visibleIds),
+        onExpand: () =>
+          setManuallyExpanded((prev) => new Set(prev).add(n.id)),
+      },
+    }))
+  const displayEdges = allEdges.filter(
+    (e) => visibleIds.has(e.source) && visibleIds.has(e.target),
+  )
 
   const handleDetailLevelChange = (level: DetailLevel) => {
     setDetailLevel(level)
@@ -97,14 +92,14 @@ export default function Canvas() {
     <div className="flex h-full flex-col gap-3">
       <div className="flex min-h-0 flex-1 gap-4">
         <div className="dark min-w-0 flex-1 overflow-hidden rounded-xl border border-slate-800 bg-slate-950">
-          {nodes.length === 0 ? (
+          {allNodes.length === 0 ? (
             <div className="flex h-full items-center justify-center">
               <p className="text-sm text-slate-500">布局计算中…</p>
             </div>
           ) : (
             <ReactFlow
               nodes={displayNodes}
-              edges={edges}
+              edges={displayEdges}
               nodeTypes={nodeTypes}
               fitView
               onInit={(instance) => {
