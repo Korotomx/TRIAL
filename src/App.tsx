@@ -1,8 +1,4 @@
 import Canvas from './components/Canvas'
-import { sampleGraph } from './graph/sample'
-
-console.log(sampleGraph)
-console.log(`nodes=${sampleGraph.nodes.length}, edges=${sampleGraph.edges.length}`)
 
 export default function App() {
   return (

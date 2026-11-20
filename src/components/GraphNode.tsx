@@ -1,0 +1,46 @@
+import { Handle, Position, type NodeProps } from '@xyflow/react'
+import type { GraphNodeFlow } from '../graph/layout'
+import type { NodeType } from '../types/graph'
+
+const typeBarColors: Partial<Record<NodeType, string>> = {
+  goal: '#a855f7',
+  concept: '#3b82f6',
+  claim: '#f97316',
+  evidence: '#22c55e',
+}
+
+function confidenceDotClass(confidence: number): string {
+  if (confidence >= 0.7) return 'bg-green-500'
+  if (confidence >= 0.4) return 'bg-yellow-500'
+  return 'bg-gray-500'
+}
+
+export default function GraphNodeCard({ data }: NodeProps<GraphNodeFlow>) {
+  const { node } = data
+  const barColor = typeBarColors[node.type] ?? '#64748b'
+
+  return (
+    <div className="flex h-24 w-[220px] flex-col overflow-hidden rounded-lg border border-slate-700 bg-slate-900 shadow-lg">
+      <Handle type="target" position={Position.Bottom} />
+      <div className="h-1 shrink-0" style={{ backgroundColor: barColor }} />
+      <div className="flex min-h-0 flex-1 flex-col px-3 py-1.5">
+        <p className="line-clamp-2 text-sm font-medium leading-5 text-slate-100">
+          {node.title}
+        </p>
+        <p className="line-clamp-2 text-xs leading-4 text-slate-400">
+          {node.oneLine}
+        </p>
+        <div className="mt-auto flex items-center justify-between">
+          <span className="text-[10px] text-slate-500">
+            {node.source?.section ?? ''}
+          </span>
+          <span
+            className={`h-2 w-2 rounded-full ${confidenceDotClass(node.confidence)}`}
+            title={`置信度 ${node.confidence}`}
+          />
+        </div>
+      </div>
+      <Handle type="source" position={Position.Top} />
+    </div>
+  )
+}
