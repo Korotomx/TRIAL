@@ -3,6 +3,7 @@ import {
   buildJudgePayload,
   buildJudgeSystemPrompt,
   isVerbatimQuote,
+  normalizeForMatch,
   parseJudgeOutput,
   type JudgeVerdict,
 } from './verify.ts'
@@ -20,6 +21,10 @@ const STATUSES = [
   'ill_structured', 'contested', 'insufficient_source', 'unknown',
 ] as const
 const LENSES = ['argument', 'concept', 'method', 'chronology', 'theme', 'critique'] as const
+const TARGET_TYPES = ['conclusion', 'method', 'concept', 'section'] as const
+const LENS_BY_TARGET_TYPE: Record<(typeof TARGET_TYPES)[number], string> = {
+  conclusion: 'concept', method: 'method', concept: 'concept', section: 'argument',
+}
 
 const MAX_BODY_CHARS = 64_000
 const MAX_PAPER_CHARS = 40_000
@@ -353,6 +358,120 @@ async function handleExpand(request: Request, headers: Record<string, string>): 
   return Response.json({ ok: true, parentId: input.node.id, ...verified }, { headers })
 }
 
+function buildTargetsSystemPrompt(): string {
+  return [
+    '你是论文学习目标抽取器。从 user 消息里的 paperText 抽取最多 3 个候选学习目标。',
+    '只输出一个 JSON 对象，不要输出任何其他文字、解释或 Markdown 代码块。',
+    '格式：{"candidates":[{"title":"...","type":"conclusion","reason":"...","confidence":0.92}],"recommended":0}',
+    '规则：',
+    '1. 按优先级排序：主结论/核心主张 → 关键方法/核心概念 → 某章节的具体主张；不足 3 个就返回实际数量，但至少 1 个。',
+    `2. type 只能是 ${TARGET_TYPES.join(' | ')}。`,
+    '3. title 用中文一句话、保留关键英文术语，不超过 200 字；reason 用中文说明推荐理由，不超过 300 字；confidence 为 0 到 1 的小数。',
+    '4. 候选之间不要重复同一主张。',
+    '5. recommended 是主结论候选在 candidates 中的下标（从 0 开始）。',
+    '6. 只能依据 paperText 抽取，不要编造论文没有的主张。',
+  ].join('\n')
+}
+
+interface TargetCandidate {
+  title: string
+  type: string
+  reason: string
+  confidence: number
+  lens: string
+}
+
+function validateTargetsOutput(raw: unknown): { candidates: TargetCandidate[]; recommended: number } | null {
+  if (typeof raw !== 'object' || raw === null) return null
+  const o = raw as Record<string, unknown>
+  if (!Array.isArray(o.candidates)) return null
+
+  const candidates: TargetCandidate[] = []
+  const seenTitles = new Set<string>()
+  for (const rawCandidate of o.candidates) {
+    if (candidates.length >= 3) break
+    if (typeof rawCandidate !== 'object' || rawCandidate === null) continue
+    const c = rawCandidate as Record<string, unknown>
+    if (
+      !isNonEmptyString(c.title) || c.title.length > 200 ||
+      !includes(TARGET_TYPES, c.type) ||
+      !isNonEmptyString(c.reason) || c.reason.length > 300 ||
+      !isConfidence(c.confidence)
+    ) continue
+    const key = normalizeForMatch(c.title)
+    if (seenTitles.has(key)) continue
+    seenTitles.add(key)
+    candidates.push({
+      title: c.title, type: c.type, reason: c.reason,
+      confidence: c.confidence, lens: LENS_BY_TARGET_TYPE[c.type],
+    })
+  }
+  if (candidates.length === 0) return null
+
+  const recommended = typeof o.recommended === 'number' && Number.isInteger(o.recommended) &&
+    o.recommended >= 0 && o.recommended < candidates.length
+    ? o.recommended
+    : 0
+  return { candidates, recommended }
+}
+
+async function handleTargets(request: Request, headers: Record<string, string>): Promise<Response> {
+  const apiKey = Deno.env.get('LLM_API_KEY')
+  const baseUrl = Deno.env.get('LLM_BASE_URL')
+  const model = Deno.env.get('LLM_MODEL')
+  if (!apiKey || !baseUrl || !model) {
+    return Response.json({ ok: false, error: 'service_not_configured' }, { status: 503, headers })
+  }
+
+  let paperText: string | null = null
+  try {
+    const text = await request.text()
+    if (text.length <= MAX_BODY_CHARS) {
+      const raw = JSON.parse(text) as Record<string, unknown>
+      if (typeof raw === 'object' && raw !== null && withinLimit(raw.paperText, MAX_PAPER_CHARS)) {
+        paperText = raw.paperText
+      }
+    }
+  } catch {
+    paperText = null
+  }
+  if (paperText === null) {
+    return Response.json({ ok: false, error: 'invalid_input' }, { status: 400, headers })
+  }
+
+  const systemPrompt = buildTargetsSystemPrompt()
+  let upstream: Response
+  try {
+    upstream = await callLlm(baseUrl, apiKey, model, systemPrompt, JSON.stringify({ paperText }), true)
+    if (upstream.status === 400 || upstream.status === 404 || upstream.status === 422) {
+      upstream = await callLlm(baseUrl, apiKey, model, systemPrompt, JSON.stringify({ paperText }), false)
+    }
+  } catch (err) {
+    console.error('targets_fetch_failed', err instanceof Error ? err.name : 'unknown')
+    return Response.json({ ok: false, error: 'upstream_error' }, { status: 502, headers })
+  }
+  if (!upstream.ok) {
+    console.error('targets_http_status', upstream.status)
+    return Response.json({ ok: false, error: 'upstream_error' }, { status: 502, headers })
+  }
+
+  let parsed: unknown = null
+  try {
+    const data = await upstream.json() as { choices?: { message?: { content?: unknown } }[] }
+    const content = data.choices?.[0]?.message?.content
+    if (typeof content === 'string') {
+      parsed = JSON.parse(content.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, ''))
+    }
+  } catch {
+    parsed = null
+  }
+  const result = parsed === null ? null : validateTargetsOutput(parsed)
+  if (!result) {
+    return Response.json({ ok: false, error: 'invalid_json' }, { status: 400, headers })
+  }
+  return Response.json({ ok: true, ...result }, { headers })
+}
+
 export async function handler(request: Request): Promise<Response> {
   const headers = { 'Cache-Control': 'no-store' }
   const { pathname } = new URL(request.url)
@@ -373,6 +492,15 @@ export async function handler(request: Request): Promise<Response> {
       )
     }
     return handleExpand(request, headers)
+  }
+  if (pathname === '/targets' || pathname.endsWith('/targets')) {
+    if (request.method !== 'POST') {
+      return Response.json(
+        { ok: false, error: 'method_not_allowed' },
+        { status: 405, headers: { ...headers, Allow: 'POST' } },
+      )
+    }
+    return handleTargets(request, headers)
   }
   return Response.json({ ok: false, error: 'not_found' }, { status: 404, headers })
 }

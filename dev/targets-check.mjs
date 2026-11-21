@@ -1,0 +1,102 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { dirname, join } from 'node:path'
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+const paperText = readFileSync(join(root, 'PAPER_TEXT.md'), 'utf8')
+
+globalThis.Deno = { env: { get: () => 'test-key' } }
+
+let mockPayload = {}
+const originalFetch = globalThis.fetch
+globalThis.fetch = async () => new Response(
+  JSON.stringify({ choices: [{ message: { content: JSON.stringify(mockPayload) } }] }),
+  { status: 200, headers: { 'content-type': 'application/json' } },
+)
+
+const { handler } = await import('../functions/app/handler.ts')
+
+function post(body) {
+  return handler(new Request('https://example.qoder.zone/functions/v1/app/targets', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  }))
+}
+
+const candidate = (title, type, extra = {}) => ({
+  title, type, reason: '推荐理由', confidence: 0.9, ...extra,
+})
+
+// 1. Four candidates: one illegal type, one duplicate title (of the dropped
+//    illegal one) -> three legal, unique candidates survive; lens derived.
+mockPayload = {
+  candidates: [
+    candidate('self-attention 可以替代 recurrence 做序列转换', 'conclusion'),
+    candidate('重复标题候选', 'claim'),
+    candidate('重复标题候选', 'method'),
+    candidate('Transformer 的编码器-解码器层结构', 'section'),
+  ],
+  recommended: 0,
+}
+let response = await post({ paperText })
+let data = await response.json()
+assert.equal(response.status, 200)
+assert.equal(data.ok, true)
+assert.equal(data.candidates.length, 3)
+assert.deepEqual(data.candidates.map((c) => c.type), ['conclusion', 'method', 'section'])
+assert.deepEqual(data.candidates.map((c) => c.lens), ['concept', 'method', 'argument'])
+assert.equal(data.recommended, 0)
+
+// 1b. Normalized dedup keeps the first occurrence (case/whitespace variants).
+mockPayload = {
+  candidates: [
+    candidate('Self-Attention 替代 Recurrence', 'conclusion'),
+    candidate('  self-attention   替代 recurrence ', 'concept'),
+    candidate('位置编码注入序列顺序信息', 'concept'),
+  ],
+  recommended: 0,
+}
+response = await post({ paperText })
+data = await response.json()
+assert.equal(data.candidates.length, 2)
+assert.equal(data.candidates[0].title, 'Self-Attention 替代 Recurrence')
+assert.equal(data.candidates[1].lens, 'concept')
+
+// 2. Out-of-range or non-integer recommended falls back to 0; valid one kept.
+mockPayload = {
+  candidates: [candidate('主结论', 'conclusion'), candidate('核心方法', 'method')],
+  recommended: 9,
+}
+response = await post({ paperText })
+data = await response.json()
+assert.equal(data.recommended, 0)
+
+mockPayload.recommended = 1.5
+response = await post({ paperText })
+data = await response.json()
+assert.equal(data.recommended, 0)
+
+mockPayload.recommended = 1
+response = await post({ paperText })
+data = await response.json()
+assert.equal(data.recommended, 1)
+
+// 3. Missing paperText -> 400 invalid_input.
+response = await post({})
+assert.equal(response.status, 400)
+assert.equal((await response.json()).error, 'invalid_input')
+
+// 4. Empty candidates -> 400 invalid_json.
+mockPayload = { candidates: [], recommended: 0 }
+response = await post({ paperText })
+assert.equal(response.status, 400)
+assert.equal((await response.json()).error, 'invalid_json')
+
+// Non-POST -> 405.
+response = await handler(new Request('https://example.qoder.zone/functions/v1/app/targets'))
+assert.equal(response.status, 405)
+
+globalThis.fetch = originalFetch
+console.log('targets: all checks passed')
