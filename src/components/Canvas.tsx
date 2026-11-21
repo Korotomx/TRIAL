@@ -137,6 +137,7 @@ export default function Canvas() {
   const [initialStage, setInitialStage] = useState<'goal' | 'child' | null>(
     null,
   )
+  const paperTextRef = useRef(defaultPaperText)
   const inflightRef = useRef<string | null>(null)
   const initialRunningRef = useRef(false)
   const suppressSaveRef = useRef<string | null>(null)
@@ -261,7 +262,7 @@ export default function Canvas() {
         contradictionAcks,
         strictSource,
         onlyMainline,
-        paperText,
+        paperText: paperTextRef.current,
         graphMode,
       })
     }, 600)
@@ -286,6 +287,7 @@ export default function Canvas() {
     g: GraphData,
     baseMastery: Record<string, MasteryState>,
     id: string,
+    paperTextForCall: string,
     lensOverride?: Lens,
   ): Promise<ExpandOutcome> => {
     const parent = g.nodes.find((n) => n.id === id)
@@ -302,7 +304,7 @@ export default function Canvas() {
         },
         lens: lensOverride ?? g.lens,
         maxChildren: 3,
-        paperText,
+        paperText: paperTextForCall,
         allowExternal: !strictSource,
         externalUsed: g.nodes.filter((n) => n.external).length,
         externalDepth: parent.externalDepth ?? 0,
@@ -470,7 +472,13 @@ export default function Canvas() {
     setExpandingId(id)
     setExpandError(null)
     try {
-      const outcome = await expandOnce(graph, mastery, id, lensOverride)
+      const outcome = await expandOnce(
+        graph,
+        mastery,
+        id,
+        paperTextRef.current,
+        lensOverride,
+      )
       commitOutcome(outcome, id)
     } catch (err) {
       setExpandError({ nodeId: id, message: apiErrorMessage(err) })
@@ -480,7 +488,7 @@ export default function Canvas() {
     }
   }
 
-  const runInitialExpansion = async (startGraph: GraphData) => {
+  const runInitialExpansion = async (startGraph: GraphData, text: string) => {
     if (initialRunningRef.current) return
     initialRunningRef.current = true
     inflightRef.current = 'initial'
@@ -493,7 +501,7 @@ export default function Canvas() {
     try {
       setInitialStage('goal')
       setExpandingId('goal')
-      const goalOutcome = await expandOnce(g, m, 'goal')
+      const goalOutcome = await expandOnce(g, m, 'goal', text)
       g = goalOutcome.graph
       m = goalOutcome.mastery
       setGraph(g)
@@ -520,7 +528,7 @@ export default function Canvas() {
         attempts += 1
         currentId = candidate.id
         setExpandingId(candidate.id)
-        const outcome = await expandOnce(g, m, candidate.id)
+        const outcome = await expandOnce(g, m, candidate.id, text)
         g = outcome.graph
         m = outcome.mastery
         setGraph(g)
@@ -582,6 +590,7 @@ export default function Canvas() {
     setTargetCandidates(candidates)
     setSelectedCandidateIndex(index)
     setGraph(nextGraph)
+    paperTextRef.current = text
     setPaperText(text)
     setMastery({ goal: 'unknown' })
     setDerived({})
@@ -597,7 +606,7 @@ export default function Canvas() {
     setEmptyExpandIds(new Set())
     setRefineLens({})
     setToast(null)
-    void runInitialExpansion(nextGraph)
+    void runInitialExpansion(nextGraph, text)
   }
 
   const handleSwitchCandidate = (candidate: TargetCandidate, index: number) => {
@@ -625,7 +634,7 @@ export default function Canvas() {
     setEmptyExpandIds(new Set())
     setRefineLens({})
     setToast(null)
-    void runInitialExpansion(nextGraph)
+    void runInitialExpansion(nextGraph, paperTextRef.current)
   }
 
   const handleBackToPicker = () => {
@@ -644,7 +653,7 @@ export default function Canvas() {
         contradictionAcks,
         strictSource,
         onlyMainline,
-        paperText,
+        paperText: paperTextRef.current,
         graphMode,
       })
     }
@@ -667,6 +676,7 @@ export default function Canvas() {
   const handleLoadSample = (nextGraph: GraphData) => {
     setGraphMode('sample')
     setGraph(nextGraph)
+    paperTextRef.current = defaultPaperText
     setPaperText(defaultPaperText)
     setMastery(
       Object.fromEntries(nextGraph.nodes.map((n) => [n.id, n.mastery])),
@@ -696,6 +706,7 @@ export default function Canvas() {
     setFocusEdgeId(null)
     setStrictSource(snapshot.strictSource)
     setOnlyMainline(snapshot.onlyMainline)
+    paperTextRef.current = snapshot.paperText
     setPaperText(snapshot.paperText)
     setTargetCandidates([])
     setSelectedCandidateIndex(0)
