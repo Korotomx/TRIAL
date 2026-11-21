@@ -47,8 +47,6 @@ function confidenceDotClass(confidence: number): string {
 export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlow>) {
   const {
     node,
-    hiddenPrereqCount = 0,
-    onExpand,
     masteryState,
     canFetchExpand = false,
     expanding = false,
@@ -59,8 +57,6 @@ export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlo
   } = data
   const barColor = typeBarColors[node.type] ?? '#7c8ba1'
   const isKnown = masteryState === 'known'
-  const showExpand =
-    hiddenPrereqCount > 0 && node.status === 'structured' && !isKnown
   const showFetch = canFetchExpand && !isKnown
   const showExplain = canExplainExternal && !isKnown
   const externalRefCount = node.externalSources?.length ?? 0
@@ -141,20 +137,8 @@ export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlo
         </div>
       </div>
       <Handle type="source" position={Position.Top} />
-      {(showExpand || showFetch || showExplain) && (
+      {(showFetch || showExplain) && (
         <div className="absolute -bottom-3 left-1/2 z-10 flex gap-1.5 [transform:translateX(-50%)]">
-          {showExpand && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation()
-                onExpand?.()
-              }}
-              className="btn relative h-auto whitespace-nowrap rounded-full border-ink-600 bg-ink-800 px-2 py-0.5 text-[10px] leading-4 text-mist-300 hover:bg-ink-700 after:absolute after:content-[''] after:-inset-1.5 md:after:hidden"
-            >
-              ＋{hiddenPrereqCount} 前置
-            </button>
-          )}
           {showFetch && (
             <button
               type="button"
@@ -165,7 +149,7 @@ export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlo
               }}
               className="btn relative h-auto whitespace-nowrap rounded-full border-accent-600 bg-ink-800 px-2 py-0.5 text-[10px] leading-4 text-accent-400 hover:bg-ink-700 after:absolute after:content-[''] after:-inset-1.5 md:after:hidden"
             >
-              {expanding ? '展开中…' : '＋ 展开前置'}
+              {expanding ? '展开中…' : '还不懂，拆一层'}
             </button>
           )}
           {showExplain && (

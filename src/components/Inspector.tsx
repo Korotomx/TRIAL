@@ -358,7 +358,7 @@ export default function Inspector({
           onClick={onFetchExpand}
           className="btn mt-5 h-10 w-full border-accent-600 bg-accent-500/15 text-accent-400 hover:bg-accent-500/25 md:h-8"
         >
-          {expanding ? '展开中…' : '展开前置'}
+          {expanding ? '展开中…' : '还不懂，拆一层'}
         </button>
       )}
 
@@ -391,6 +391,15 @@ export default function Inspector({
         <p className="mt-3 text-sm text-mist-500">这次没拆出前置</p>
       )}
 
+      {node.status === 'structured' &&
+        node.childrenLoaded &&
+        !node.external &&
+        !emptyExpand && (
+          <p className="mt-3 rounded-lg border border-ink-700 bg-ink-900/60 p-2.5 text-xs leading-5 text-mist-500">
+            这一层已经拆过了。如果仍然不懂，点它的具体子节点继续拆。
+          </p>
+        )}
+
       <div className="mt-5 flex gap-2 border-t border-ink-800 pt-4">
         <button
           type="button"
@@ -402,7 +411,7 @@ export default function Inspector({
               : 'btn-secondary'
           }`}
         >
-          {masteryState === 'known' ? '取消已掌握' : '已掌握'}
+          {masteryState === 'known' ? '取消懂了' : '懂了'}
         </button>
         <button
           type="button"

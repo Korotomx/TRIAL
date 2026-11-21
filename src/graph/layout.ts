@@ -1,14 +1,26 @@
 import ELK from 'elkjs/lib/elk.bundled.js'
-import { MarkerType, type Edge, type Node } from '@xyflow/react'
+import type { Edge, MarkerType, Node } from '@xyflow/react'
 import type { CSSProperties } from 'react'
 import type { GraphData, GraphEdge, GraphNode } from '../types/graph'
 import type { MasteryState } from './visibility'
 
+export interface RoutePoint {
+  x: number
+  y: number
+}
+
+interface RoutedElkEdge {
+  id: string
+  sections?: {
+    startPoint: RoutePoint
+    bendPoints?: RoutePoint[]
+    endPoint: RoutePoint
+  }[]
+}
+
 export type GraphNodeFlow = Node<
   {
     node: GraphNode
-    hiddenPrereqCount?: number
-    onExpand?: () => void
     masteryState?: MasteryState
     canFetchExpand?: boolean
     expanding?: boolean
@@ -50,8 +62,11 @@ export async function layoutGraph(
     layoutOptions: {
       'elk.algorithm': 'layered',
       'elk.direction': 'UP',
-      'elk.layered.spacing.nodeNodeBetweenLayers': '90',
-      'elk.spacing.nodeNode': '50',
+      'elk.edgeRouting': 'ORTHOGONAL',
+      'elk.layered.spacing.nodeNodeBetweenLayers': '110',
+      'elk.spacing.nodeNode': '60',
+      'elk.spacing.edgeNode': '30',
+      'elk.spacing.edgeEdge': '20',
     },
     children: graph.nodes.map((n) => ({
       id: n.id,
@@ -79,14 +94,32 @@ export async function layoutGraph(
 
   const edges: Edge[] = graph.edges.map((e) => {
     const style = edgeStyle(e)
+    const laidOut = (result.edges as unknown as RoutedElkEdge[] | undefined)?.find(
+      (x) => x.id === e.id,
+    )
+    const routePoints: RoutePoint[] = []
+    for (const section of laidOut?.sections ?? []) {
+      const points = [
+        section.startPoint,
+        ...(section.bendPoints ?? []),
+        section.endPoint,
+      ]
+      for (const p of points) {
+        const last = routePoints.at(-1)
+        if (!last || last.x !== p.x || last.y !== p.y) {
+          routePoints.push({ x: p.x, y: p.y })
+        }
+      }
+    }
     return {
       id: e.id,
       source: e.from,
       target: e.to,
-      type: 'smoothstep',
+      type: 'routedEdge',
       style,
+      data: routePoints.length > 1 ? { routePoints } : undefined,
       markerEnd: {
-        type: MarkerType.ArrowClosed,
+        type: 'arrowclosed' as MarkerType,
         ...(style.stroke ? { color: style.stroke } : {}),
       },
     }

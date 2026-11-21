@@ -10,6 +10,13 @@ import { defaultPaperText } from '../lib/paperText'
 import { sampleGraph } from '../graph/sample'
 import { encoderSample } from '../graph/encoderSample'
 import type { GraphData, Lens } from '../types/graph'
+import {
+  latestSnapshot,
+  loadSnapshot,
+  removeSnapshot,
+  type PrereqSnapshot,
+  type SnapshotMeta,
+} from '../lib/persistence'
 import ExpandableText from './ExpandableText'
 
 const MAX_PAPER_CHARS = 40_000
@@ -38,6 +45,13 @@ interface TargetPickerProps {
     index: number,
   ) => void
   onLoadSample: (graph: GraphData) => void
+  onResume: (snapshot: PrereqSnapshot) => void
+}
+
+function formatTime(timestamp: number): string {
+  const d = new Date(timestamp)
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
 const builtInExamples: {
@@ -60,12 +74,35 @@ const builtInExamples: {
   },
 ]
 
-export default function TargetPicker({ onConfirm, onLoadSample }: TargetPickerProps) {
+export default function TargetPicker({
+  onConfirm,
+  onLoadSample,
+  onResume,
+}: TargetPickerProps) {
   const [text, setText] = useState(defaultPaperText)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<TargetsResponse | null>(null)
   const [selected, setSelected] = useState<number | null>(null)
+  const [resume, setResume] = useState<SnapshotMeta | null>(() =>
+    latestSnapshot(),
+  )
+
+  const handleResumeClick = () => {
+    if (!resume) return
+    const snapshot = loadSnapshot(resume.key)
+    if (snapshot) {
+      onResume(snapshot)
+    } else {
+      setResume(latestSnapshot())
+    }
+  }
+
+  const handleClearResume = () => {
+    if (!resume) return
+    removeSnapshot(resume.key)
+    setResume(latestSnapshot())
+  }
 
   const handleExtract = async () => {
     setLoading(true)
@@ -85,6 +122,38 @@ export default function TargetPicker({ onConfirm, onLoadSample }: TargetPickerPr
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto flex max-w-3xl flex-col gap-4 py-2 md:gap-5 md:py-6">
+        {resume && (
+          <div className="panel flex flex-wrap items-center gap-3 p-4">
+            <div className="min-w-0 flex-1">
+              <p className="text-xs text-mist-500">继续上次</p>
+              <h2
+                className="mt-0.5 truncate text-sm font-semibold text-mist-100"
+                title={resume.target}
+              >
+                {resume.target}
+              </h2>
+              <p className="mt-1 text-xs text-mist-500">
+                {resume.nodeCount} 个节点 · 更新于 {formatTime(resume.updatedAt)}
+              </p>
+            </div>
+            <div className="flex shrink-0 gap-2">
+              <button
+                type="button"
+                onClick={handleResumeClick}
+                className="btn btn-primary h-10 md:h-8"
+              >
+                继续
+              </button>
+              <button
+                type="button"
+                onClick={handleClearResume}
+                className="btn btn-secondary h-10 md:h-8"
+              >
+                清除
+              </button>
+            </div>
+          </div>
+        )}
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-mist-100">
             先修 Prereq

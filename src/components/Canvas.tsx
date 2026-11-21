@@ -11,11 +11,8 @@ import '@xyflow/react/dist/style.css'
 import { layoutGraph, type GraphNodeFlow } from '../graph/layout'
 import { stateFixtureGraph } from '../graph/stateFixtures'
 import {
-  computeLevels,
+  computeMainlineIds,
   computeNeededIds,
-  getHiddenPrereqCount,
-  getVisibleIds,
-  type DetailLevel,
   type MasteryState,
 } from '../graph/visibility'
 import type {
@@ -36,13 +33,24 @@ import {
   downloadMarkdown,
   planFilename,
 } from '../lib/exportMarkdown'
+import {
+  keyForSample,
+  keyForTarget,
+  removeSnapshot,
+  saveSnapshot,
+  type PrereqSnapshot,
+} from '../lib/persistence'
 import GraphNodeCard from './GraphNode'
+import RoutedEdge from './RoutedEdge'
 import Inspector from './Inspector'
 import EvidenceDrawer from './EvidenceDrawer'
 import DetailBar from './DetailBar'
 import TargetPicker from './TargetPicker'
 
 const nodeTypes = { graphNode: GraphNodeCard }
+const edgeTypes = { routedEdge: RoutedEdge }
+
+const INITIAL_NODE_CAP = 15
 
 const DEAD_END_STATUSES: ReadonlySet<DecompositionStatus> = new Set([
   'atomic_definition',
@@ -87,6 +95,18 @@ function hasExternalChild(graph: GraphData, id: string): boolean {
   )
 }
 
+interface ExpandOutcome {
+  graph: GraphData
+  mastery: Record<string, MasteryState>
+  status: DecompositionStatus
+  added: GraphNode[]
+}
+
+const LOST_STATUSES: ReadonlySet<DecompositionStatus> = new Set([
+  ...DEAD_END_STATUSES,
+  'ill_structured',
+])
+
 export default function Canvas() {
   const [graph, setGraph] = useState<GraphData | null>(null)
   const [graphMode, setGraphMode] = useState<'sample' | 'live'>('live')
@@ -102,16 +122,17 @@ export default function Canvas() {
   const [toast, setToast] = useState<{ key: number; message: string } | null>(
     null,
   )
+  const [initialStage, setInitialStage] = useState<'goal' | 'child' | null>(
+    null,
+  )
   const inflightRef = useRef<string | null>(null)
+  const initialRunningRef = useRef(false)
+  const suppressSaveRef = useRef<string | null>(null)
 
   const [allNodes, setAllNodes] = useState<GraphNodeFlow[]>([])
   const [allEdges, setAllEdges] = useState<Edge[]>([])
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
   const [evidenceNodeId, setEvidenceNodeId] = useState<string | null>(null)
-  const [detailLevel, setDetailLevel] = useState<DetailLevel>('standard')
-  const [manuallyExpanded, setManuallyExpanded] = useState<Set<string>>(
-    new Set(),
-  )
   const [onlyMainline, setOnlyMainline] = useState(false)
   const [strictSource, setStrictSource] = useState(false)
   const [mastery, setMastery] = useState<Record<string, MasteryState>>({})
@@ -120,29 +141,28 @@ export default function Canvas() {
   )
   const rfInstance = useRef<ReactFlowInstance<GraphNodeFlow, Edge> | null>(null)
 
-  const levels = useMemo(
-    () => (graph ? computeLevels(graph) : new Map<string, number>()),
-    [graph],
-  )
+  const snapshotKey = graph
+    ? graphMode === 'sample'
+      ? keyForSample(graph.target)
+      : keyForTarget(graph.target)
+    : null
+
   const neededIds = useMemo(
     () => (graph ? computeNeededIds(graph, mastery) : new Set<string>()),
     [graph, mastery],
   )
   const visibleIds = useMemo(() => {
     if (!graph) return new Set<string>()
-    const base = getVisibleIds(
-      graph,
-      levels,
-      detailLevel,
-      manuallyExpanded,
-      onlyMainline,
-    )
+    const scope = onlyMainline ? computeMainlineIds(graph) : null
     return new Set(
-      [...base].filter(
-        (id) => neededIds.has(id) && mastery[id] !== 'skip',
-      ),
+      graph.nodes
+        .map((n) => n.id)
+        .filter(
+          (id) =>
+            neededIds.has(id) && mastery[id] !== 'skip' && (!scope || scope.has(id)),
+        ),
     )
-  }, [graph, levels, detailLevel, manuallyExpanded, onlyMainline, neededIds, mastery])
+  }, [graph, mastery, neededIds, onlyMainline])
 
   useEffect(() => {
     if (!graph) return
@@ -185,32 +205,42 @@ export default function Canvas() {
     )
   }, [])
 
+  useEffect(() => {
+    if (!graph || !snapshotKey) return
+    if (suppressSaveRef.current === snapshotKey) {
+      suppressSaveRef.current = null
+      return
+    }
+    const timer = setTimeout(() => {
+      saveSnapshot({
+        version: 1,
+        key: snapshotKey,
+        target: graph.target,
+        nodeCount: graph.nodes.length,
+        updatedAt: Date.now(),
+        graph,
+        mastery,
+        strictSource,
+        onlyMainline,
+        paperText,
+        graphMode,
+      })
+    }, 600)
+    return () => clearTimeout(timer)
+  }, [graph, mastery, strictSource, onlyMainline, paperText, graphMode, snapshotKey])
+
   const showToast = (message: string) =>
     setToast({ key: Date.now(), message })
 
-  const handleExpandNode = async (
+  const expandOnce = async (
+    g: GraphData,
+    baseMastery: Record<string, MasteryState>,
     id: string,
     lensOverride?: Lens,
-    baseGraph?: GraphData,
-  ) => {
-    const g = baseGraph ?? graph
-    if (!g || graphMode !== 'live') return
-    if (inflightRef.current || expandingId) return
+  ): Promise<ExpandOutcome> => {
     const parent = g.nodes.find((n) => n.id === id)
-    if (!parent) return
-    if (parent.external) return
-    const refining = lensOverride !== undefined && parent.status === 'ill_structured'
-    const externalExplain =
-      !strictSource &&
-      DEAD_END_STATUSES.has(parent.status) &&
-      !hasExternalChild(g, parent.id)
-    if (!refining && !externalExplain && (parent.childrenLoaded || parent.status !== 'structured')) return
-
-    inflightRef.current = id
-    setExpandingId(id)
-    setExpandError(null)
-    try {
-      const res = await expandNode({
+    if (!parent) throw new Error('node_not_found')
+    const res = await expandNode({
         target: g.target,
         node: {
           id: parent.id,
@@ -229,30 +259,26 @@ export default function Canvas() {
       })
 
       if (res.children.length === 0) {
-        setGraph((prev) =>
-          prev
-            ? {
-                ...prev,
-                nodes: prev.nodes.map((n) =>
-                  n.id === id
-                    ? {
-                        ...n,
-                        status: res.status,
-                        childrenLoaded: true,
-                        stopReason: res.stopReason,
-                        lenses: res.lenses,
-                        questions: res.questions,
-                      }
-                    : n,
-                ),
-              }
-            : prev,
-        )
-        if (res.status === 'structured') {
-          setEmptyExpandIds((prev) => new Set(prev).add(id))
+        return {
+          graph: {
+            ...g,
+            nodes: g.nodes.map((n) =>
+              n.id === id
+                ? {
+                    ...n,
+                    status: res.status,
+                    childrenLoaded: true,
+                    stopReason: res.stopReason,
+                    lenses: res.lenses,
+                    questions: res.questions,
+                  }
+                : n,
+            ),
+          },
+          mastery: baseMastery,
+          status: res.status,
+          added: [],
         }
-        showToast('这次没拆出前置')
-        return
       }
 
       const existingByTitle = new Map(
@@ -323,7 +349,8 @@ export default function Canvas() {
         newEdges.push({ ...edge, id: edgeId, from })
       }
 
-      setGraph({
+      return {
+      graph: {
         ...g,
         nodes: [
           ...g.nodes.map((n) =>
@@ -341,20 +368,134 @@ export default function Canvas() {
           ...newNodes,
         ],
         edges: [...g.edges, ...newEdges],
-      })
-      setMastery((prev) => ({
+      },
+      mastery: {
         ...Object.fromEntries(newNodes.map((n) => [n.id, 'unknown' as const])),
-        ...prev,
-      }))
-      showToast(
-        newNodes.length > 0
-          ? `本次展开 +${newNodes.length} 前置`
-          : '这次没拆出前置',
-      )
+        ...baseMastery,
+      },
+      status: res.status,
+      added: newNodes,
+    }
+  }
+
+  const commitOutcome = (
+    outcome: ExpandOutcome,
+    nodeId: string,
+    silent = false,
+  ) => {
+    setGraph(outcome.graph)
+    setMastery(outcome.mastery)
+    if (silent) return
+    if (outcome.added.length === 0) {
+      if (outcome.status === 'structured') {
+        setEmptyExpandIds((prev) => new Set(prev).add(nodeId))
+      }
+      showToast('这次没拆出前置')
+    } else {
+      showToast(`本次展开 +${outcome.added.length} 前置`)
+    }
+  }
+
+  const handleExpandNode = async (id: string, lensOverride?: Lens) => {
+    if (!graph || graphMode !== 'live') return
+    if (inflightRef.current || expandingId) return
+    const parent = graph.nodes.find((n) => n.id === id)
+    if (!parent) return
+    if (parent.external) return
+    const refining =
+      lensOverride !== undefined && parent.status === 'ill_structured'
+    const externalExplain =
+      !strictSource &&
+      DEAD_END_STATUSES.has(parent.status) &&
+      !hasExternalChild(graph, parent.id)
+    if (
+      !refining &&
+      !externalExplain &&
+      (parent.childrenLoaded || parent.status !== 'structured')
+    ) {
+      return
+    }
+
+    inflightRef.current = id
+    setExpandingId(id)
+    setExpandError(null)
+    try {
+      const outcome = await expandOnce(graph, mastery, id, lensOverride)
+      commitOutcome(outcome, id)
     } catch (err) {
       setExpandError({ nodeId: id, message: apiErrorMessage(err) })
     } finally {
       inflightRef.current = null
+      setExpandingId(null)
+    }
+  }
+
+  const runInitialExpansion = async (startGraph: GraphData) => {
+    if (initialRunningRef.current) return
+    initialRunningRef.current = true
+    inflightRef.current = 'initial'
+    setExpandError(null)
+    let g = startGraph
+    let m: Record<string, MasteryState> = Object.fromEntries(
+      startGraph.nodes.map((n) => [n.id, n.mastery]),
+    )
+    let currentId = 'goal'
+    try {
+      setInitialStage('goal')
+      setExpandingId('goal')
+      const goalOutcome = await expandOnce(g, m, 'goal')
+      g = goalOutcome.graph
+      m = goalOutcome.mastery
+      setGraph(g)
+      setMastery(m)
+      if (
+        goalOutcome.added.length === 0 ||
+        LOST_STATUSES.has(goalOutcome.status)
+      ) {
+        return
+      }
+
+      const candidates = goalOutcome.added.filter((n) => !n.external)
+      if (candidates.length === 0) {
+        showToast('第 3 层没拆出来，可点节点重试')
+        return
+      }
+
+      setInitialStage('child')
+      let thirdLayerOk = false
+      let attempts = 0
+      for (const candidate of candidates) {
+        if (attempts >= 2) break
+        if (g.nodes.length >= INITIAL_NODE_CAP) break
+        attempts += 1
+        currentId = candidate.id
+        setExpandingId(candidate.id)
+        const outcome = await expandOnce(g, m, candidate.id)
+        g = outcome.graph
+        m = outcome.mastery
+        setGraph(g)
+        setMastery(m)
+        if (
+          (outcome.status === 'structured' ||
+            outcome.status === 'contested') &&
+          outcome.added.length > 0
+        ) {
+          thirdLayerOk = true
+          break
+        }
+      }
+      if (!thirdLayerOk) {
+        showToast('第 3 层没拆出来，可点节点重试')
+      }
+    } catch (err) {
+      setExpandError({ nodeId: currentId, message: apiErrorMessage(err) })
+      if (currentId !== 'goal') {
+        showToast('第 3 层没拆出来，可点节点重试')
+      }
+    } finally {
+      initialRunningRef.current = false
+      inflightRef.current = null
+      setInitialStage(null)
       setExpandingId(null)
     }
   }
@@ -396,14 +537,12 @@ export default function Canvas() {
     setHistory([])
     setSelectedNodeId(null)
     setEvidenceNodeId(null)
-    setManuallyExpanded(new Set())
-    setDetailLevel('standard')
     setOnlyMainline(false)
     setExpandError(null)
     setEmptyExpandIds(new Set())
     setRefineLens({})
     setToast(null)
-    void handleExpandNode('goal', undefined, nextGraph)
+    void runInitialExpansion(nextGraph)
   }
 
   const handleSwitchCandidate = (candidate: TargetCandidate, index: number) => {
@@ -421,18 +560,31 @@ export default function Canvas() {
     setHistory([])
     setSelectedNodeId(null)
     setEvidenceNodeId(null)
-    setManuallyExpanded(new Set())
-    setDetailLevel('standard')
     setOnlyMainline(false)
     setExpandError(null)
     setEmptyExpandIds(new Set())
     setRefineLens({})
     setToast(null)
-    void handleExpandNode('goal', undefined, nextGraph)
+    void runInitialExpansion(nextGraph)
   }
 
   const handleBackToPicker = () => {
     if (expandingId !== null) return
+    if (graph && snapshotKey) {
+      saveSnapshot({
+        version: 1,
+        key: snapshotKey,
+        target: graph.target,
+        nodeCount: graph.nodes.length,
+        updatedAt: Date.now(),
+        graph,
+        mastery,
+        strictSource,
+        onlyMainline,
+        paperText,
+        graphMode,
+      })
+    }
     setGraph(null)
     setMastery({})
     setHistory([])
@@ -453,9 +605,25 @@ export default function Canvas() {
     )
     setHistory([])
     setSelectedNodeId(null)
-    setManuallyExpanded(new Set())
-    setDetailLevel('standard')
     setOnlyMainline(false)
+    setExpandError(null)
+    setEmptyExpandIds(new Set())
+    setRefineLens({})
+    setToast(null)
+  }
+
+  const handleResume = (snapshot: PrereqSnapshot) => {
+    setGraphMode(snapshot.graphMode)
+    setGraph(snapshot.graph)
+    setMastery(snapshot.mastery)
+    setStrictSource(snapshot.strictSource)
+    setOnlyMainline(snapshot.onlyMainline)
+    setPaperText(snapshot.paperText)
+    setTargetCandidates([])
+    setSelectedCandidateIndex(0)
+    setHistory([])
+    setSelectedNodeId(null)
+    setEvidenceNodeId(null)
     setExpandError(null)
     setEmptyExpandIds(new Set())
     setRefineLens({})
@@ -467,6 +635,7 @@ export default function Canvas() {
       <TargetPicker
         onConfirm={handleTargetConfirm}
         onLoadSample={handleLoadSample}
+        onResume={handleResume}
       />
     )
   }
@@ -494,9 +663,6 @@ export default function Canvas() {
       selected: n.id === selectedNodeId,
       data: {
         ...n.data,
-        hiddenPrereqCount: getHiddenPrereqCount(graph, n.id, visibleIds),
-        onExpand: () =>
-          setManuallyExpanded((prev) => new Set(prev).add(n.id)),
         masteryState: mastery[n.id],
         canFetchExpand: canFetchExpandFor(n.data.node),
         expanding: expandingId === n.id,
@@ -509,11 +675,6 @@ export default function Canvas() {
   const displayEdges = allEdges.filter(
     (e) => visibleIds.has(e.source) && visibleIds.has(e.target),
   )
-
-  const handleDetailLevelChange = (level: DetailLevel) => {
-    setDetailLevel(level)
-    setManuallyExpanded(new Set())
-  }
 
   const pushHistory = () => setHistory((prev) => [...prev, mastery])
 
@@ -537,6 +698,10 @@ export default function Canvas() {
   }
 
   const handleReset = () => {
+    if (snapshotKey) {
+      removeSnapshot(snapshotKey)
+      suppressSaveRef.current = snapshotKey
+    }
     pushHistory()
     setMastery(
       Object.fromEntries(graph.nodes.map((n) => [n.id, 'unknown'])),
@@ -620,9 +785,13 @@ export default function Canvas() {
           </div>
         </div>
       )}
-      {expandingId && (
+      {(expandingId || initialStage) && (
         <div className="rounded-lg border border-ink-700 bg-ink-900/60 px-4 py-2 text-sm text-mist-300">
-          正在展开前置…
+          {initialStage === 'child'
+            ? '正在拆第 2 层…'
+            : initialStage === 'goal'
+              ? '正在展开目标…'
+              : '正在展开前置…'}
         </div>
       )}
       {expandError && !goalExpandFailed && (
@@ -652,6 +821,7 @@ export default function Canvas() {
               nodes={displayNodes}
               edges={displayEdges}
               nodeTypes={nodeTypes}
+              edgeTypes={edgeTypes}
               fitView
               onInit={(instance) => {
                 rfInstance.current = instance
@@ -713,8 +883,6 @@ export default function Canvas() {
         />
       </div>
       <DetailBar
-        detailLevel={detailLevel}
-        onDetailLevelChange={handleDetailLevelChange}
         onlyMainline={onlyMainline}
         onOnlyMainlineChange={setOnlyMainline}
         strictSource={strictSource}
