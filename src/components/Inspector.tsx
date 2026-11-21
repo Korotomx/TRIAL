@@ -69,6 +69,7 @@ interface InspectorProps {
   onOpenEvidence?: () => void
   canExplainExternal?: boolean
   onExplainExternal?: () => void
+  onChangeTarget?: () => void
 }
 
 export default function Inspector({
@@ -91,6 +92,7 @@ export default function Inspector({
   onOpenEvidence,
   canExplainExternal = false,
   onExplainExternal,
+  onChangeTarget,
 }: InspectorProps) {
   const [showConfidenceHelp, setShowConfidenceHelp] = useState(false)
   const confidenceHelpRef = useRef<HTMLDivElement>(null)
@@ -449,15 +451,46 @@ export default function Inspector({
         </button>
       )}
 
-      {canExplainExternal && (
+      {canExplainExternal && expanding && (
+        <div className="mt-3 rounded-lg border border-info-400/40 bg-info-400/10 p-2.5 text-xs leading-5 text-info-400">
+          正在补外部解释…（约 10–20 秒）
+        </div>
+      )}
+
+      {canExplainExternal && !node.externalExplainError && (
         <button
           type="button"
           disabled={expanding}
           onClick={onExplainExternal}
           className="btn mt-5 h-10 w-full border-info-400/60 bg-info-400/10 text-info-400 hover:bg-info-400/20 md:h-8"
         >
-          {expanding ? '展开中…' : '还不懂，补外部解释'}
+          {expanding ? '正在补外部解释…（约 10–20 秒）' : '还不懂，补外部解释'}
         </button>
+      )}
+
+      {node.externalExplainError && (
+        <div className="mt-4 rounded-lg border border-danger-400/40 bg-danger-400/10 p-3">
+          <p className="text-sm leading-5 text-danger-400">
+            模型这次没补出解释：{node.externalExplainError}
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={expanding}
+              onClick={onExplainExternal}
+              className="btn btn-sm btn-danger h-10 md:h-7"
+            >
+              重试
+            </button>
+            <button
+              type="button"
+              onClick={onChangeTarget}
+              className="btn btn-sm btn-secondary h-10 md:h-7"
+            >
+              换目标 / 自定义目标
+            </button>
+          </div>
+        </div>
       )}
 
       {expandError && (

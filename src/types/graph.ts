@@ -59,6 +59,8 @@ export interface GraphNode {
   questions?: string[]
   /** 目标由外部知识补全，原文未覆盖 */
   externalOnly?: boolean
+  /** 「补外部解释」失败时的常驻提示 */
+  externalExplainError?: string
 }
 
 export interface GraphEdge {

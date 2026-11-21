@@ -169,19 +169,22 @@ function buildSystemPrompt(maxChildren: number, allowExternal: boolean): string 
 
 function buildForcedExternalPrompt(maxChildren: number): string {
   return [
-    '你是先修知识图谱的外部知识补全器。当前节点在原文中已经无法继续分解，但仍允许使用外部知识补全。',
+    '你是先修知识图谱的外部知识补全器。用户已点击「还不懂，补外部解释」，本次必须返回至少 1 个 external 子节点，不能返回空。即使原文已有定义，也要用具体例子、操作步骤或类比帮助理解。',
     '只输出一个 JSON 对象，不要输出任何其他文字、解释或 Markdown 代码块。',
     '输出格式：{"status":"...","children":[...],"edges":[...],"stopReason":"..."}',
     '规则：',
-    '1. 本次只能输出 external 子节点，绝不能输出原文子节点；每个 child 必须 external=true、source=null。',
-    '2. 若输入节点 status 是 atomic_definition / atomic_fact / atomic_skill：返回 1 个 external 解释/例子子节点，type 用 example、concept 或 definition，帮助理解当前节点；不要伪装成可继续分解。',
-    '3. 若输入节点 status 是 unknown 或 insufficient_source：返回 1-3 个 external 必要前置，type 用 concept、skill、definition 等，帮助补足缺失的推理前提。',
-    '4. 每条边必须是 requires，from 用 "child-1"、"child-2"……按 children 数组顺序编号，to 固定为输入父节点的 id，并写清 warrant。',
-    `5. children 最多 ${maxChildren} 个，只补关键路径上的必要项，不扩展到无关领域。`,
-    '6. sourceNote 必填，写领域/概念，不写页码/DOI/作者，不超过 200 字；externalSources 0-3 条，每条 title 非空且不超过 200 字、url 必须是 http/https 且不超过 500、kind 取 paper/blog/textbook/docs、trust 取 high/medium/low、trustReason 非空且不超过 200 字。',
-    '7. 绝不编造引文、章节号、DOI、URL、作者；没有可靠链接就留空 externalSources。外部内容都是模型常识，会被标为未核验。',
-    '8. 如果确实无法给出有教学价值的外部补全，返回输入节点的原 status + children:[] + stopReason，说明缺什么，不要硬编。',
-    '9. 输出 status 使用输入节点原 status；补全成功时仍由服务端决定最终状态。',
+    '1. 本次只能输出 external 子节点，绝不能输出原文子节点；每个 child 必须 external=true、source=null、sourceNote 必填。',
+    '2. atomic_skill：返回 1 个具体操作示例或 3-5 步 worked example；child.type 用 example 或 skill；边 type 用 exemplifies，required=false。',
+    '3. atomic_definition / atomic_fact：返回 1 个具体例子或直觉解释；child.type 用 example、concept 或 definition；边 type 用 exemplifies（例子）或 supports（直觉解释），required=false。',
+    '4. unknown / insufficient_source：返回 1-3 个 external 必要前置；child.type 用 concept、skill、definition 等；边 type 用 requires，required=true，帮助补足缺失的推理前提。',
+    '5. from 用 "child-1"、"child-2"……按 children 数组顺序编号，to 必须等于输入父节点的 id，并写清 warrant。',
+    `6. children 最多 ${maxChildren} 个，只补关键路径上的必要项，不扩展到无关领域。`,
+    '7. sourceNote 写领域/概念，不写页码/DOI/作者，不超过 200 字；externalSources 0-3 条，每条 title 非空且不超过 200 字、url 必须是 http/https 且不超过 500、kind 取 paper/blog/textbook/docs、trust 取 high/medium/low、trustReason 非空且不超过 200 字。',
+    '8. 绝不编造引文、章节号、DOI、URL、作者；没有可靠链接就留空 externalSources。外部内容都是模型常识，会被标为未核验。',
+    '9. 只有确实无法生成任何有教学价值的例子、步骤、类比或前置时，才允许返回输入节点的原 status + children:[] + stopReason，并在 stopReason 说明缺什么。',
+    '10. 输出 status 使用输入节点原 status；补全成功时仍由服务端决定最终状态。',
+    '合法输出示例（atomic_skill，注意 sourceNote 与 exemplifies 边）：',
+    '{"status":"atomic_skill","children":[{"external":true,"source":null,"title":"用具体数值手算一次积分","type":"example","oneLine":"取 f(x)=x^2 在 [0,1] 上分四段求黎曼和","whyNeeded":"用具体数值演示积分步骤，帮助理解操作","sourceNote":"微积分：定积分与黎曼和","externalSources":[],"confidence":0.8}],"edges":[{"from":"child-1","to":"输入父节点 id","type":"exemplifies","warrant":"具体手算示例展示该技能的操作步骤","confidence":0.8,"required":false}],"stopReason":"外部示例补全操作步骤"}',
   ].join('\n')
 }
 
@@ -465,10 +468,30 @@ function shouldForceExternal(input: ExpandInput, result: ValidatedOutput): boole
   )
 }
 
+interface ForcedExternalOutcome {
+  result: ValidatedOutput | null
+  fallback?: 'empty'
+}
+
+function forcedExternalContext(input: ExpandInput): string {
+  const limit = 2_000
+  const text = input.paperText
+  if (text.length <= limit) return text
+  for (const needle of [input.node.title, input.node.oneLine]) {
+    const trimmed = needle.trim()
+    if (!trimmed) continue
+    const index = text.indexOf(trimmed)
+    if (index < 0) continue
+    const start = Math.max(0, Math.min(index - 800, text.length - limit))
+    return text.slice(start, start + limit)
+  }
+  return text.slice(0, limit)
+}
+
 async function tryForcedExternal(
   input: ExpandInput,
   baseUrl: string, apiKey: string, model: string,
-): Promise<ValidatedOutput | null> {
+): Promise<ForcedExternalOutcome> {
   const systemPrompt = buildForcedExternalPrompt(input.maxChildren)
   const userPayload = JSON.stringify({
     target: input.target, node: input.node, lens: input.lens,
@@ -477,22 +500,22 @@ async function tryForcedExternal(
     externalUsed: input.externalUsed,
     externalDepth: input.externalDepth,
     forceExternal: true,
-    paperText: input.paperText,
+    paperText: forcedExternalContext(input),
   })
 
   let upstream: Response
   try {
-    upstream = await callLlm(baseUrl, apiKey, model, systemPrompt, userPayload, true)
+    upstream = await callLlm(baseUrl, apiKey, model, systemPrompt, userPayload, true, 0.4)
     if (upstream.status === 400 || upstream.status === 404 || upstream.status === 422) {
-      upstream = await callLlm(baseUrl, apiKey, model, systemPrompt, userPayload, false)
+      upstream = await callLlm(baseUrl, apiKey, model, systemPrompt, userPayload, false, 0.4)
     }
   } catch (err) {
     console.error('forced_external_fetch_failed', err instanceof Error ? err.name : 'unknown')
-    return null
+    return { result: null }
   }
   if (!upstream.ok) {
     console.error('forced_external_http_status', upstream.status)
-    return null
+    return { result: null }
   }
 
   let parsed: unknown = null
@@ -506,37 +529,45 @@ async function tryForcedExternal(
     parsed = null
   }
   const validated = parsed === null ? null : validateModelOutput(parsed, input)
-  if (!validated) return null
+  if (!validated) return { result: null, fallback: 'empty' }
 
   const externals = validated.children.filter(
     (c): c is ValidatedExternal => c.external === true,
   )
-  if (externals.length === 0) return null
+  if (externals.length === 0) return { result: null, fallback: 'empty' }
 
   const childIds = new Set(externals.map((c) => c.id))
   const edges = validated.edges.filter((e) => childIds.has(e.from))
   const edgeSources = new Set(edges.map((e) => e.from))
+  const atomic = input.node.status.startsWith('atomic_')
   for (const child of externals) {
     if (edgeSources.has(child.id)) continue
+    const edgeType = atomic
+      ? (input.node.status === 'atomic_skill' || child.type === 'example'
+          ? 'exemplifies'
+          : 'supports')
+      : 'requires'
     edges.push({
       id: `${input.node.id}-force-e${edges.length + 1}`,
       from: child.id,
       to: input.node.id,
-      type: 'requires',
-      warrant: input.node.status.startsWith('atomic_')
-        ? `外部知识帮助理解「${input.node.title}」`
+      type: edgeType,
+      warrant: atomic
+        ? `外部${edgeType === 'exemplifies' ? '示例' : '解释'}帮助理解「${input.node.title}」`
         : `「${child.title}」是理解「${input.node.title}」的必要外部前置`,
       confidence: 0.6,
-      required: true,
+      required: !atomic,
     })
   }
 
   return {
-    status: validated.status,
-    children: externals,
-    edges,
-    ...(validated.stopReason !== undefined ? { stopReason: validated.stopReason } : {}),
-    externalDropped: validated.externalDropped + (validated.children.length - externals.length),
+    result: {
+      status: validated.status,
+      children: externals,
+      edges,
+      ...(validated.stopReason !== undefined ? { stopReason: validated.stopReason } : {}),
+      externalDropped: validated.externalDropped + (validated.children.length - externals.length),
+    },
   }
 }
 
@@ -820,12 +851,15 @@ async function handleExpand(request: Request, headers: Record<string, string>): 
   }
 
   let externalOnly = false
+  let externalFallback: 'empty' | undefined
   if (shouldForceExternal(input, result)) {
     const forced = await tryForcedExternal(input, baseUrl, apiKey, model)
-    if (forced) {
-      const merged = mergeForcedExternal(result, forced)
+    if (forced.result) {
+      const merged = mergeForcedExternal(result, forced.result)
       result = merged.result
       externalOnly = merged.externalOnly
+    } else if (forced.fallback) {
+      externalFallback = forced.fallback
     }
   }
 
@@ -835,6 +869,7 @@ async function handleExpand(request: Request, headers: Record<string, string>): 
     parentId: input.node.id,
     ...verified,
     ...(externalOnly ? { externalOnly: true } : {}),
+    ...(externalFallback ? { externalFallback } : {}),
   }, { headers })
 }
 

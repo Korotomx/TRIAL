@@ -22,6 +22,7 @@ let forcedOutput = null
 let forcedShouldFail = false
 let normalCalls = 0
 let forcedCalls = 0
+let lastForcedBody = null
 let judgeIds = []
 const linkMethods = new Map()
 
@@ -38,6 +39,7 @@ globalThis.fetch = async (url, init = {}) => {
     }
     if (systemPrompt.includes('外部知识补全器')) {
       forcedCalls += 1
+      lastForcedBody = body
       if (forcedShouldFail) return new Response('', { status: 500 })
       return jsonResponse(forcedOutput)
     }
@@ -78,6 +80,7 @@ async function expand(output, {
   forcedShouldFail = forcedFail
   normalCalls = 0
   forcedCalls = 0
+  lastForcedBody = null
   judgeIds = judge
   const response = await handler(new Request('https://example.qoder.zone/functions/v1/app/expand', {
     method: 'POST',
@@ -314,6 +317,12 @@ const emptyAtomicFact = {
   edges: [],
   stopReason: '这是一个单一事实，没有可拆的前置逻辑',
 }
+const emptyAtomicSkill = {
+  status: 'atomic_skill',
+  children: [],
+  edges: [],
+  stopReason: '这是一个单一操作，按步骤练即可',
+}
 const secondEdge = {
   ...requiresEdge,
   from: 'child-2',
@@ -441,6 +450,125 @@ const secondEdge = {
   assert.equal(data.externalOnly, undefined)
   assert.equal(data.children.length, 0)
   console.log('r4.6 f) forced call failure keeps first result ✓')
+}
+
+// r4.7 a) atomic_skill 空 → forced 返回 1 个示例，自动补 exemplifies 边
+{
+  const data = await expand(emptyAtomicSkill, {
+    node: { status: 'atomic_skill' },
+    extra: { paperText: '材料'.repeat(3_000) },
+    forced: {
+      status: 'atomic_skill',
+      children: [externalChild({
+        type: 'example',
+        title: '手算一次梯度下降',
+        oneLine: '取一个二次函数，按步骤更新三次参数',
+        whyNeeded: '用具体数值演示操作步骤',
+        sourceNote: '机器学习：梯度下降',
+      })],
+      edges: [],
+      stopReason: '外部示例补全操作步骤',
+    },
+  })
+  assert.equal(normalCalls, 1)
+  assert.equal(forcedCalls, 1)
+  assert.equal(data.status, 'atomic_skill')
+  assert.equal(data.children.length, 1)
+  assert.equal(data.children[0].external, true)
+  assert.equal(data.verification.external, 1)
+  assert.equal(data.externalFallback, undefined)
+  assert.equal(data.edges.length, 1)
+  assert.equal(data.edges[0].type, 'exemplifies')
+  assert.equal(data.edges[0].required, false)
+  assert.equal(data.stopReason, emptyAtomicSkill.stopReason)
+  assert.equal(lastForcedBody.temperature, 0.4)
+  const payload = JSON.parse(lastForcedBody.messages[1].content)
+  assert.equal(payload.forceExternal, true)
+  assert.equal(payload.paperText.length, 2_000)
+  console.log('r4.7 a) atomic_skill forced example + exemplifies edge + 2000-char context ✓')
+}
+
+// r4.7 b) forced 返回空 → externalFallback=empty，保留首次结果
+{
+  const data = await expand(emptyInsufficient, {
+    node: { status: 'insufficient_source' },
+    forced: {
+      status: 'insufficient_source',
+      children: [],
+      edges: [],
+      stopReason: '确实无法给出可靠外部补全',
+    },
+  })
+  assert.equal(normalCalls, 1)
+  assert.equal(forcedCalls, 1)
+  assert.equal(data.status, 'insufficient_source')
+  assert.equal(data.children.length, 0)
+  assert.equal(data.externalFallback, 'empty')
+  assert.equal(data.stopReason, emptyInsufficient.stopReason)
+  console.log('r4.7 b) empty forced result signals externalFallback=empty ✓')
+}
+
+// r4.7 c) unknown 空 → forced 2 个 external → structured + externalOnly
+{
+  const data = await expand({
+    status: 'unknown',
+    children: [],
+    edges: [],
+    stopReason: '找不到可靠依据',
+  }, {
+    node: { status: 'unknown' },
+    forced: {
+      status: 'unknown',
+      children: [
+        externalChild({ title: '外部前置一' }),
+        externalChild({ title: '外部前置二' }),
+      ],
+      edges: [requiresEdge, secondEdge],
+      stopReason: '外部知识补全',
+    },
+  })
+  assert.equal(normalCalls, 1)
+  assert.equal(forcedCalls, 1)
+  assert.equal(data.status, 'structured')
+  assert.equal(data.externalOnly, true)
+  assert.equal(data.children.length, 2)
+  assert.equal(data.externalFallback, undefined)
+  console.log('r4.7 c) unknown forced to structured + externalOnly ✓')
+}
+
+// r4.7 d) allowExternal=false / ill_structured 不进入 forced
+{
+  const noExternal = await expand(emptyAtomicSkill, {
+    node: { status: 'atomic_skill' },
+    extra: { allowExternal: false },
+    forced: {
+      status: 'atomic_skill',
+      children: [externalChild({ type: 'example' })],
+      edges: [],
+    },
+  })
+  assert.equal(forcedCalls, 0)
+  assert.equal(noExternal.externalFallback, undefined)
+  assert.equal(noExternal.children.length, 0)
+
+  const ill = await expand({
+    status: 'ill_structured',
+    children: [],
+    edges: [],
+    lenses: ['concept'],
+    questions: ['目标具体指什么？'],
+  }, {
+    node: { status: 'ill_structured' },
+    forced: {
+      status: 'ill_structured',
+      children: [externalChild()],
+      edges: [requiresEdge],
+    },
+  })
+  assert.equal(forcedCalls, 0)
+  assert.equal(ill.externalFallback, undefined)
+  assert.deepEqual(ill.lenses, ['concept'])
+  console.log('r4.7 d) allowExternal=false and ill_structured skip forced external ✓')
 }
 
 globalThis.fetch = originalFetch

@@ -85,6 +85,7 @@ export interface ExpandResponse {
   lenses?: Lens[]
   questions?: string[]
   externalOnly?: boolean
+  externalFallback?: 'empty'
   verification: {
     checked: number
     substringDropped: number

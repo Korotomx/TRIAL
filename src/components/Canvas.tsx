@@ -107,6 +107,8 @@ interface ExpandOutcome {
   mastery: Record<string, MasteryState>
   status: DecompositionStatus
   added: GraphNode[]
+  childrenCount: number
+  externalFallback?: 'empty'
 }
 
 interface HistoryEntry {
@@ -331,6 +333,8 @@ export default function Canvas() {
           mastery: baseMastery,
           status: res.status,
           added: [],
+          childrenCount: 0,
+          externalFallback: res.externalFallback,
         }
       }
 
@@ -429,6 +433,8 @@ export default function Canvas() {
       },
       status: res.status,
       added: newNodes,
+      childrenCount: res.children.length,
+      externalFallback: res.externalFallback,
     }
   }
 
@@ -436,15 +442,19 @@ export default function Canvas() {
     outcome: ExpandOutcome,
     nodeId: string,
     silent = false,
+    externalExplain = false,
   ) => {
     setGraph(outcome.graph)
     setMastery(outcome.mastery)
     if (silent) return
+    const explainFailed =
+      externalExplain &&
+      (outcome.childrenCount === 0 || outcome.externalFallback === 'empty')
     if (outcome.added.length === 0) {
-      if (outcome.status === 'structured') {
+      if (outcome.status === 'structured' && !explainFailed) {
         setEmptyExpandIds((prev) => new Set(prev).add(nodeId))
       }
-      showToast('这次没拆出前置')
+      showToast(explainFailed ? '模型这次没补出解释' : '这次没拆出前置')
     } else {
       showToast(`本次展开 +${outcome.added.length} 前置`)
     }
@@ -473,6 +483,18 @@ export default function Canvas() {
     inflightRef.current = id
     setExpandingId(id)
     setExpandError(null)
+    if (externalExplain) {
+      setGraph((prev) =>
+        prev
+          ? {
+              ...prev,
+              nodes: prev.nodes.map((n) =>
+                n.id === id ? { ...n, externalExplainError: undefined } : n,
+              ),
+            }
+          : prev,
+      )
+    }
     try {
       const outcome = await expandOnce(
         graph,
@@ -481,7 +503,27 @@ export default function Canvas() {
         paperTextRef.current,
         lensOverride,
       )
-      commitOutcome(outcome, id)
+      let nextGraph = outcome.graph
+      if (externalExplain) {
+        const failed =
+          outcome.childrenCount === 0 || outcome.externalFallback === 'empty'
+        const stopReason = nextGraph.nodes.find((n) => n.id === id)?.stopReason
+        const errorMessage = failed
+          ? stopReason || '模型没有返回可用的外部解释'
+          : undefined
+        nextGraph = {
+          ...nextGraph,
+          nodes: nextGraph.nodes.map((n) =>
+            n.id === id ? { ...n, externalExplainError: errorMessage } : n,
+          ),
+        }
+      }
+      commitOutcome(
+        { ...outcome, graph: nextGraph },
+        id,
+        false,
+        externalExplain,
+      )
     } catch (err) {
       setExpandError({ nodeId: id, message: apiErrorMessage(err) })
     } finally {
@@ -771,25 +813,27 @@ export default function Canvas() {
         : goalDerived
           ? !chainNodeIds.has(n.id)
           : false
+      const data: GraphNodeFlow['data'] & { onChangeTarget: () => void } = {
+        ...n.data,
+        masteryState: mastery[n.id],
+        derived: derived[n.id] === true,
+        directKnown: mastery[n.id] === 'known' && derived[n.id] !== true,
+        chainHighlight: focusEdge
+          ? focusNodeIds.has(n.id)
+          : goalDerived && chainNodeIds.has(n.id),
+        canFetchExpand: canFetchExpandFor(n.data.node),
+        expanding: expandingId === n.id,
+        onFetchExpand: () => void handleExpandNode(n.id),
+        onOpenEvidence: () => setEvidenceNodeId(n.id),
+        canExplainExternal: canExplainExternalFor(n.data.node),
+        onExplainExternal: () => void handleExpandNode(n.id),
+        onChangeTarget: handleBackToPicker,
+      }
       return {
         ...n,
         selected: n.id === selectedNodeId,
         style: dimmed ? { opacity: 0.35 } : undefined,
-        data: {
-          ...n.data,
-          masteryState: mastery[n.id],
-          derived: derived[n.id] === true,
-          directKnown: mastery[n.id] === 'known' && derived[n.id] !== true,
-          chainHighlight: focusEdge
-            ? focusNodeIds.has(n.id)
-            : goalDerived && chainNodeIds.has(n.id),
-          canFetchExpand: canFetchExpandFor(n.data.node),
-          expanding: expandingId === n.id,
-          onFetchExpand: () => void handleExpandNode(n.id),
-          onOpenEvidence: () => setEvidenceNodeId(n.id),
-          canExplainExternal: canExplainExternalFor(n.data.node),
-          onExplainExternal: () => void handleExpandNode(n.id),
-        },
+        data,
       }
     })
   const displayEdges = allEdges
@@ -1161,6 +1205,7 @@ export default function Canvas() {
           onExplainExternal={() =>
             selectedNode && void handleExpandNode(selectedNode.id)
           }
+          onChangeTarget={handleBackToPicker}
         />
       </div>
       <DetailBar

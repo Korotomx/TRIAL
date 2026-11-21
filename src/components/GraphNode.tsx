@@ -44,6 +44,10 @@ function confidenceDotClass(confidence: number): string {
   return 'bg-mist-600'
 }
 
+type GraphNodeCardData = GraphNodeFlow['data'] & {
+  onChangeTarget?: () => void
+}
+
 export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlow>) {
   const {
     node,
@@ -57,11 +61,13 @@ export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlo
     onOpenEvidence,
     canExplainExternal = false,
     onExplainExternal,
-  } = data
+    onChangeTarget,
+  } = data as GraphNodeCardData
   const barColor = typeBarColors[node.type] ?? '#7c8ba1'
   const isKnown = masteryState === 'known'
   const showFetch = canFetchExpand && !isKnown
-  const showExplain = canExplainExternal && !isKnown
+  const showExplain =
+    canExplainExternal && !isKnown && !node.externalExplainError
   const externalRefCount = node.externalSources?.length ?? 0
 
   return (
@@ -175,9 +181,44 @@ export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlo
               }}
               className="btn relative h-auto whitespace-nowrap rounded-full border-info-400/60 bg-ink-800 px-2 py-0.5 text-[10px] leading-4 text-info-400 hover:bg-ink-700 after:absolute after:content-[''] after:-inset-1.5 md:after:hidden"
             >
-              {expanding ? '展开中…' : '还不懂，补外部解释'}
+              {expanding ? '正在补外部解释…（约 10–20 秒）' : '还不懂，补外部解释'}
             </button>
           )}
+        </div>
+      )}
+      {showExplain && expanding && (
+        <div className="absolute left-1/2 top-full z-10 mt-3 w-max max-w-[220px] -translate-x-1/2 rounded-md border border-info-400/50 bg-ink-800 px-2 py-1 text-[10px] leading-4 text-info-400 shadow-lg">
+          正在补外部解释…（约 10–20 秒）
+        </div>
+      )}
+      {node.externalExplainError && (
+        <div className="absolute left-1/2 top-full z-20 mt-2 w-[220px] -translate-x-1/2 rounded-md border border-danger-400/50 bg-ink-800 p-2 text-[10px] leading-4 text-mist-300 shadow-lg">
+          <p className="text-danger-400">
+            模型这次没补出解释：{node.externalExplainError}
+          </p>
+          <div className="mt-1.5 flex gap-1">
+            <button
+              type="button"
+              disabled={expanding}
+              onClick={(e) => {
+                e.stopPropagation()
+                onExplainExternal?.()
+              }}
+              className="btn h-6 flex-1 rounded px-1.5 text-[10px] leading-4"
+            >
+              重试
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation()
+                onChangeTarget?.()
+              }}
+              className="btn h-6 flex-1 rounded px-1.5 text-[10px] leading-4"
+            >
+              换目标 / 自定义目标
+            </button>
+          </div>
         </div>
       )}
     </div>
