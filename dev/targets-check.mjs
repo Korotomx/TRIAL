@@ -36,8 +36,8 @@ const candidate = (title, type, extra = {}) => ({
   ...extra,
 })
 
-// 1. Four candidates: one illegal type, one duplicate title (of the dropped
-//    illegal one) -> three legal, unique candidates survive; lens derived.
+// 1. Four candidates: one invalid type (recovered from kind), one duplicate
+//    title of that candidate -> three legal, unique candidates survive.
 mockPayload = {
   candidates: [
     candidate('self-attention 可以替代 recurrence 做序列转换', 'conclusion'),
@@ -52,8 +52,8 @@ let data = await response.json()
 assert.equal(response.status, 200)
 assert.equal(data.ok, true)
 assert.equal(data.candidates.length, 3)
-assert.deepEqual(data.candidates.map((c) => c.type), ['conclusion', 'method', 'section'])
-assert.deepEqual(data.candidates.map((c) => c.lens), ['concept', 'method', 'argument'])
+assert.deepEqual(data.candidates.map((c) => c.type), ['conclusion', 'concept', 'section'])
+assert.deepEqual(data.candidates.map((c) => c.lens), ['concept', 'concept', 'argument'])
 assert.equal(data.recommended, 0)
 assert.equal(data.note, undefined)
 assert.equal(data.candidates[0].gloss, '推荐理由')
@@ -184,7 +184,7 @@ mockPayload = {
     candidate('缺 decomposable', 'conclusion', { decomposable: undefined }),
     candidate('非法 decomposable', 'conclusion', { decomposable: 'yes' }),
     candidate('缺理由', 'conclusion', { decomposeReason: '   ' }),
-    candidate('理由过长', 'method', { decomposeReason: '拆'.repeat(150) }),
+    candidate('理由过长', 'method', { decomposeReason: '多步：' + '拆'.repeat(150) }),
   ],
   recommended: 0,
 }
@@ -218,6 +218,27 @@ assert.deepEqual(data.candidates.map((c) => c.title), [
 ])
 assert.deepEqual(data.candidates.map((c) => c.type), ['conclusion', 'conclusion'])
 assert.deepEqual(data.candidates.map((c) => c.kind), ['definition', 'claim'])
+
+// 5e. A speculative "隐含比较维度" reason cannot make a candidate
+//     decomposable; the server falls through to the explicit mechanism.
+mockPayload = {
+  candidates: [
+    candidate('对比候选', 'conclusion', {
+      kind: 'comparison', decomposable: true,
+      decomposeReason: '材料并列两个结果，并隐含比较维度',
+    }),
+    candidate('机制候选', 'conclusion', {
+      kind: 'mechanism', decomposable: true,
+      decomposeReason: '材料明确写出三步：编码 → 重放 → 整合',
+    }),
+  ],
+  recommended: 0,
+}
+response = await post({ paperText })
+data = await response.json()
+assert.equal(data.candidates[0].decomposable, false)
+assert.equal(data.candidates[1].decomposable, true)
+assert.equal(data.recommended, 1)
 
 // Non-POST -> 405.
 response = await handler(new Request('https://example.qoder.zone/functions/v1/app/targets'))

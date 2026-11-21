@@ -24,9 +24,15 @@ const LENSES = ['argument', 'concept', 'method', 'chronology', 'theme', 'critiqu
 const TARGET_TYPES = ['conclusion', 'method', 'concept', 'section'] as const
 const TARGET_KINDS = ['mechanism', 'claim', 'comparison', 'definition', 'fact', 'phenomenon', 'question'] as const
 const ATOMIC_KINDS: ReadonlySet<string> = new Set(['definition', 'fact'])
+const EXPLICIT_DECOMPOSITION = /多步|步骤|阶段|→|先.{0,12}(?:再|然后)|首先.{0,12}然后|比较维度|判断标准|机制差异|多个前提|子判断/
+const SPECULATIVE_DECOMPOSITION = /隐含|推测/
 const NO_DECOMPOSABLE_NOTE = '材料目前更像事实陈述；补充机制/过程/因果段落，或自定义一个可拆的目标。'
 const LENS_BY_TARGET_TYPE: Record<(typeof TARGET_TYPES)[number], string> = {
   conclusion: 'concept', method: 'method', concept: 'concept', section: 'argument',
+}
+const TYPE_BY_KIND: Record<(typeof TARGET_KINDS)[number], (typeof TARGET_TYPES)[number]> = {
+  mechanism: 'concept', claim: 'conclusion', comparison: 'conclusion',
+  definition: 'concept', fact: 'conclusion', phenomenon: 'conclusion', question: 'concept',
 }
 
 const MAX_BODY_CHARS = 64_000
@@ -714,11 +720,16 @@ function buildTargetsSystemPrompt(): string {
     '   正例：title「self-attention 可以替代 recurrence 完成序列转换」gloss「让模型一次看到整句，而不是像 RNN 那样一个词一个词往后传」',
     '7. 候选之间不要重复同一主张。',
     `8. kind 只能是 ${TARGET_KINDS.join(' | ')}，表示目标本身是什么形态。`,
-    '9. decomposable 表示该目标能否继续拆成先修子目标。机制、过程、对比、论证通常 true；单一事实、定义、现象描述通常 false；kind=definition 或 fact 必须为 false。',
-    '10. decomposeReason 用一句话说明为什么可拆或不可拆，不超过 120 字。',
+    '9. decomposable 只在 paperText 明确写出至少两个可分离的步骤、前提或子判断，且它们共同支撑目标时才为 true。仅凭目标句“隐含”机制、需要推测，或只由一条原文直接支持时，必须为 false。kind=definition 或 fact 必须为 false。',
+    '   反例：材料只说「海马体对记忆巩固很关键」→ 单一事实，decomposable=false。',
+    '   反例：只并列「旧记忆保留，新情景记忆缺失」→ 现象/事实对比，没有比较维度或机制，decomposable=false。',
+    '   正例：材料明确写「先在海马体编码 → 睡眠中重放 → 再整合进新皮层」→ 机制，decomposable=true。',
+    '9b. comparison 只有在材料给出多个比较维度、判断标准或机制差异时才可拆；claim 只有在材料明确列出多个前提或推理步骤时才可拆。不要把“A 与 B 不同”“A 未破坏 B 却阻碍 C”这类并列陈述判为可拆。',
+    '10. decomposeReason 必须引用 paperText 中的具体步骤或前提，不能只写“隐含”“可进一步拆解为”这类推测，不超过 120 字。',
     '11. 推荐目标必须是 decomposable=true 的机制、过程、对比或论证；不要把单一事实、定义、现象描述推荐为 target。原子事实/定义仍可作为候选返回，但必须 decomposable=false。',
-    '12. recommended 必须指向 decomposable=true 的候选。如果全部候选都不可拆，recommended=-1，并返回 note：「材料目前更像事实陈述；补充机制/过程/因果段落，或自定义一个可拆的目标。」',
-    '13. 只能依据 paperText 抽取，不要编造材料没有的主张。',
+    '12. recommended 必须指向 decomposable=true 的候选，并优先 kind=mechanism，其次 comparison，最后才考虑 claim。若目标只是对结果的单一断言、只需一条证据，即使看起来重要也不要推荐。',
+    '13. 如果全部候选都不可拆，recommended=-1，并返回 note：「材料目前更像事实陈述；补充机制/过程/因果段落，或自定义一个可拆的目标。」',
+    '14. 只能依据 paperText 抽取，不要编造材料没有的主张。',
   ].join('\n')
 }
 
@@ -763,25 +774,30 @@ function validateTargetsOutput(raw: unknown): TargetsOutput | null {
     const c = rawCandidate as Record<string, unknown>
     if (
       !isNonEmptyString(c.title) || c.title.length > 200 ||
-      !includes(TARGET_TYPES, c.type) ||
       !includes(TARGET_KINDS, c.kind) ||
       typeof c.decomposable !== 'boolean' ||
       !isNonEmptyString(c.decomposeReason) ||
       !isNonEmptyString(c.reason) || c.reason.length > 300 ||
       !isConfidence(c.confidence)
     ) continue
+    const type = includes(TARGET_TYPES, c.type) ? c.type : TYPE_BY_KIND[c.kind]
     const key = normalizeForMatch(c.title)
     if (seenTitles.has(key)) continue
     seenTitles.add(key)
     const gloss = isNonEmptyString(c.gloss)
       ? c.gloss.slice(0, 120)
       : c.reason.slice(0, 80)
-    const decomposable = ATOMIC_KINDS.has(c.kind) ? false : c.decomposable
+    const explicitDecomposition =
+      EXPLICIT_DECOMPOSITION.test(c.decomposeReason) &&
+      !SPECULATIVE_DECOMPOSITION.test(c.decomposeReason)
+    const decomposable = ATOMIC_KINDS.has(c.kind)
+      ? false
+      : c.decomposable && explicitDecomposition
     candidates.push({
-      title: c.title, gloss, type: c.type, kind: c.kind,
+      title: c.title, gloss, type, kind: c.kind,
       decomposable, decomposeReason: c.decomposeReason.slice(0, 120),
       reason: c.reason, confidence: c.confidence,
-      lens: LENS_BY_TARGET_TYPE[c.type],
+      lens: LENS_BY_TARGET_TYPE[type],
     })
   }
   if (candidates.length === 0) return null
