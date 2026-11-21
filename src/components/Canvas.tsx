@@ -9,7 +9,6 @@ import {
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { layoutGraph, type GraphNodeFlow } from '../graph/layout'
-import { sampleGraph } from '../graph/sample'
 import { stateFixtureGraph } from '../graph/stateFixtures'
 import {
   computeLevels,
@@ -19,7 +18,13 @@ import {
   type DetailLevel,
   type MasteryState,
 } from '../graph/visibility'
-import type { GraphData, GraphEdge, GraphNode, Lens } from '../types/graph'
+import type {
+  DecompositionStatus,
+  GraphData,
+  GraphEdge,
+  GraphNode,
+  Lens,
+} from '../types/graph'
 import {
   apiErrorMessage,
   expandNode,
@@ -38,6 +43,22 @@ import DetailBar from './DetailBar'
 import TargetPicker from './TargetPicker'
 
 const nodeTypes = { graphNode: GraphNodeCard }
+
+const DEAD_END_STATUSES: ReadonlySet<DecompositionStatus> = new Set([
+  'atomic_definition',
+  'atomic_fact',
+  'atomic_skill',
+  'unknown',
+  'insufficient_source',
+])
+
+const DEAD_END_REASONS: Partial<Record<DecompositionStatus, string>> = {
+  atomic_definition: '这是一个定义/术语，再拆只会变成同义反复',
+  atomic_fact: '这是一个单一事实，没有可拆的前置逻辑',
+  atomic_skill: '这是一个单一操作，按步骤练即可',
+  unknown: '找不到可靠依据，先不强行拆',
+  insufficient_source: '当前材料没有覆盖这个目标',
+}
 
 function buildGoalNode(candidate: TargetCandidate): GraphNode {
   return {
@@ -64,6 +85,8 @@ export default function Canvas() {
   const [graph, setGraph] = useState<GraphData | null>(null)
   const [graphMode, setGraphMode] = useState<'sample' | 'live'>('live')
   const [paperText, setPaperText] = useState(defaultPaperText)
+  const [targetCandidates, setTargetCandidates] = useState<TargetCandidate[]>([])
+  const [selectedCandidateIndex, setSelectedCandidateIndex] = useState(0)
   const [expandingId, setExpandingId] = useState<string | null>(null)
   const [expandError, setExpandError] = useState<
     { nodeId: string; message: string } | null
@@ -322,7 +345,12 @@ export default function Canvas() {
     void handleExpandNode(id, lens)
   }
 
-  const handleTargetConfirm = (target: TargetCandidate, text: string) => {
+  const handleTargetConfirm = (
+    target: TargetCandidate,
+    text: string,
+    candidates: TargetCandidate[],
+    index: number,
+  ) => {
     const goal = buildGoalNode(target)
     const nextGraph: GraphData = {
       nodes: [goal],
@@ -331,11 +359,14 @@ export default function Canvas() {
       lens: target.lens,
     }
     setGraphMode('live')
+    setTargetCandidates(candidates)
+    setSelectedCandidateIndex(index)
     setGraph(nextGraph)
     setPaperText(text)
     setMastery({ goal: 'unknown' })
     setHistory([])
     setSelectedNodeId(null)
+    setEvidenceNodeId(null)
     setManuallyExpanded(new Set())
     setDetailLevel('standard')
     setOnlyMainline(false)
@@ -346,12 +377,50 @@ export default function Canvas() {
     void handleExpandNode('goal', undefined, nextGraph)
   }
 
-  const handleLoadSample = () => {
+  const handleSwitchCandidate = (candidate: TargetCandidate, index: number) => {
+    if (graphMode !== 'live' || expandingId !== null) return
+    const goal = buildGoalNode(candidate)
+    const nextGraph: GraphData = {
+      nodes: [goal],
+      edges: [],
+      target: candidate.title,
+      lens: candidate.lens,
+    }
+    setSelectedCandidateIndex(index)
+    setGraph(nextGraph)
+    setMastery({ goal: 'unknown' })
+    setHistory([])
+    setSelectedNodeId(null)
+    setEvidenceNodeId(null)
+    setManuallyExpanded(new Set())
+    setDetailLevel('standard')
+    setOnlyMainline(false)
+    setExpandError(null)
+    setEmptyExpandIds(new Set())
+    setRefineLens({})
+    setToast(null)
+    void handleExpandNode('goal', undefined, nextGraph)
+  }
+
+  const handleBackToPicker = () => {
+    if (expandingId !== null) return
+    setGraph(null)
+    setMastery({})
+    setHistory([])
+    setSelectedNodeId(null)
+    setEvidenceNodeId(null)
+    setExpandError(null)
+    setEmptyExpandIds(new Set())
+    setRefineLens({})
+    setToast(null)
+  }
+
+  const handleLoadSample = (nextGraph: GraphData) => {
     setGraphMode('sample')
-    setGraph(sampleGraph)
+    setGraph(nextGraph)
     setPaperText(defaultPaperText)
     setMastery(
-      Object.fromEntries(sampleGraph.nodes.map((n) => [n.id, n.mastery])),
+      Object.fromEntries(nextGraph.nodes.map((n) => [n.id, n.mastery])),
     )
     setHistory([])
     setSelectedNodeId(null)
@@ -446,14 +515,78 @@ export default function Canvas() {
     )
   }
 
+  const goalNode = graph.nodes.find((n) => n.id === 'goal') ?? null
+  const goalDeadEnd =
+    graphMode === 'live' &&
+    goalNode !== null &&
+    goalNode.childrenLoaded &&
+    DEAD_END_STATUSES.has(goalNode.status)
+  const goalExpandFailed =
+    expandError?.nodeId === 'goal' && graph.nodes.length === 1
+  const showRecovery = goalDeadEnd || goalExpandFailed
+  const recoveryReason = goalExpandFailed
+    ? (expandError?.message ?? '')
+    : (goalNode?.stopReason ??
+      DEAD_END_REASONS[goalNode?.status ?? 'unknown'] ??
+      '')
+  const otherCandidates = targetCandidates
+    .map((candidate, index) => ({ candidate, index }))
+    .filter(({ index }) => index !== selectedCandidateIndex)
+
   return (
     <div className="flex h-full flex-col gap-3">
+      {showRecovery && (
+        <div className="rounded-xl border border-warning-400/40 bg-warning-400/10 p-4">
+          <p className="text-sm font-medium leading-5 text-warning-400">
+            {goalExpandFailed
+              ? '这次没拆出来'
+              : `这个目标拆不出先修：${recoveryReason}`}
+          </p>
+          {goalExpandFailed && recoveryReason && (
+            <p className="mt-1 text-xs text-mist-500">{recoveryReason}</p>
+          )}
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            {goalExpandFailed && (
+              <button
+                type="button"
+                disabled={expandingId !== null}
+                onClick={() => handleRetryExpand('goal')}
+                className="btn btn-sm btn-danger"
+              >
+                重试
+              </button>
+            )}
+            {otherCandidates.length > 0 && (
+              <span className="text-xs text-mist-500">换个目标：</span>
+            )}
+            {otherCandidates.map(({ candidate, index }) => (
+              <button
+                key={`${candidate.title}-${index}`}
+                type="button"
+                disabled={expandingId !== null}
+                onClick={() => handleSwitchCandidate(candidate, index)}
+                className="btn btn-sm btn-secondary"
+              >
+                {candidate.title}
+              </button>
+            ))}
+            <button
+              type="button"
+              disabled={expandingId !== null}
+              onClick={handleBackToPicker}
+              className="btn btn-sm btn-ghost ml-auto"
+            >
+              返回目标选择
+            </button>
+          </div>
+        </div>
+      )}
       {expandingId && (
         <div className="rounded-lg border border-ink-700 bg-ink-900/60 px-4 py-2 text-sm text-mist-300">
           正在展开前置…
         </div>
       )}
-      {expandError && (
+      {expandError && !goalExpandFailed && (
         <div className="flex items-center justify-between gap-3 rounded-lg border border-danger-400/40 bg-danger-400/10 px-4 py-2 text-sm text-danger-400">
           <span>展开失败：{expandError.message}</span>
           <button

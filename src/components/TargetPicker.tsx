@@ -7,7 +7,9 @@ import {
   type TargetType,
 } from '../lib/api'
 import { defaultPaperText } from '../lib/paperText'
-import type { Lens } from '../types/graph'
+import { sampleGraph } from '../graph/sample'
+import { encoderSample } from '../graph/encoderSample'
+import type { GraphData, Lens } from '../types/graph'
 
 const MAX_PAPER_CHARS = 40_000
 
@@ -28,9 +30,34 @@ const lensLabels: Record<Lens, string> = {
 }
 
 interface TargetPickerProps {
-  onConfirm: (candidate: TargetCandidate, paperText: string) => void
-  onLoadSample: () => void
+  onConfirm: (
+    candidate: TargetCandidate,
+    paperText: string,
+    candidates: TargetCandidate[],
+    index: number,
+  ) => void
+  onLoadSample: (graph: GraphData) => void
 }
+
+const builtInExamples: {
+  lensLabel: string
+  title: string
+  meta: string
+  graph: GraphData
+}[] = [
+  {
+    lensLabel: '概念视角',
+    title: 'self-attention 替代 recurrence',
+    meta: `${sampleGraph.nodes.length} 节点 · 无需 API`,
+    graph: sampleGraph,
+  },
+  {
+    lensLabel: '方法视角',
+    title: '复现 Transformer 编码器层',
+    meta: `${encoderSample.nodes.length} 节点 · 无需 API`,
+    graph: encoderSample,
+  },
+]
 
 export default function TargetPicker({ onConfirm, onLoadSample }: TargetPickerProps) {
   const [text, setText] = useState(defaultPaperText)
@@ -90,13 +117,28 @@ export default function TargetPicker({ onConfirm, onLoadSample }: TargetPickerPr
           >
             {loading ? '正在提取目标…' : '提取目标'}
           </button>
-          <button
-            type="button"
-            onClick={onLoadSample}
-            className="btn btn-secondary"
-          >
-            先看示例图
-          </button>
+        </div>
+
+        <div>
+          <h2 className="text-sm font-medium text-mist-300">
+            内置示例（无需 API）
+          </h2>
+          <div className="mt-2 grid grid-cols-2 gap-3">
+            {builtInExamples.map((example) => (
+              <button
+                key={example.title}
+                type="button"
+                onClick={() => onLoadSample(example.graph)}
+                className="panel p-4 text-left transition-colors hover:border-accent-500"
+              >
+                <span className="badge badge-accent">{example.lensLabel}</span>
+                <h3 className="mt-2 text-sm font-semibold leading-5 text-mist-100">
+                  {example.title}
+                </h3>
+                <p className="mt-1 text-xs text-mist-500">{example.meta}</p>
+              </button>
+            ))}
+          </div>
         </div>
 
         {error && (
@@ -156,7 +198,14 @@ export default function TargetPicker({ onConfirm, onLoadSample }: TargetPickerPr
               type="button"
               disabled={selected === null}
               onClick={() => {
-                if (selected !== null) onConfirm(result.candidates[selected], text)
+                if (selected !== null) {
+                  onConfirm(
+                    result.candidates[selected],
+                    text,
+                    result.candidates,
+                    selected,
+                  )
+                }
               }}
               className="btn btn-primary mt-1"
             >
