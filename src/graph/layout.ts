@@ -1,6 +1,7 @@
 import ELK from 'elkjs/lib/elk.bundled.js'
 import { MarkerType, type Edge, type Node } from '@xyflow/react'
-import type { GraphData, GraphNode } from '../types/graph'
+import type { CSSProperties } from 'react'
+import type { GraphData, GraphEdge, GraphNode } from '../types/graph'
 import type { MasteryState } from './visibility'
 
 export type GraphNodeFlow = Node<
@@ -20,6 +21,23 @@ export const NODE_WIDTH = 220
 export const NODE_HEIGHT = 96
 
 const elk = new ELK()
+
+function edgeStyle(e: GraphEdge): CSSProperties {
+  const style: CSSProperties = {}
+  let dash: string | undefined
+  if (!e.required) dash = '6 4'
+  if (e.type === 'thematic') dash = '2 4'
+  if (e.type === 'contradicts') {
+    style.stroke = '#ef4444'
+    dash = '6 4'
+  } else if (e.confidence < 0.5) {
+    style.stroke = '#6b7280'
+    dash = '6 4'
+  }
+  if (dash) style.strokeDasharray = dash
+  if (e.confidence < 0.3) style.opacity = 0.35
+  return style
+}
 
 export async function layoutGraph(
   graph: GraphData,
@@ -56,13 +74,20 @@ export async function layoutGraph(
     }
   })
 
-  const edges: Edge[] = graph.edges.map((e) => ({
-    id: e.id,
-    source: e.from,
-    target: e.to,
-    type: 'smoothstep',
-    markerEnd: { type: MarkerType.ArrowClosed },
-  }))
+  const edges: Edge[] = graph.edges.map((e) => {
+    const style = edgeStyle(e)
+    return {
+      id: e.id,
+      source: e.from,
+      target: e.to,
+      type: 'smoothstep',
+      style,
+      markerEnd: {
+        type: MarkerType.ArrowClosed,
+        ...(style.stroke ? { color: style.stroke } : {}),
+      },
+    }
+  })
 
   return { nodes, edges }
 }

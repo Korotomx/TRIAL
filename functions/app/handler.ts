@@ -93,7 +93,7 @@ function parseExpandInput(raw: unknown): ExpandInput | null {
 function buildSystemPrompt(maxChildren: number): string {
   return [
     '你是先修知识图谱的分解器。只输出一个 JSON 对象，不要输出任何其他文字、解释或 Markdown 代码块。',
-    '输出格式：{"status":"...","children":[...],"edges":[...]}',
+    '输出格式：{"status":"...","children":[...],"edges":[...],"stopReason":"...","lenses":[...],"questions":[...]}',
     `status 取值：${STATUSES.join(' | ')}`,
     'children 每项：{"title":"...","type":"concept","oneLine":"...","whyNeeded":"...","source":{"section":"...","quote":"..."},"confidence":0.8}',
     'edges 每项：{"from":"child-1","to":"父节点id","type":"requires","warrant":"...","confidence":0.8,"required":true}',
@@ -103,11 +103,12 @@ function buildSystemPrompt(maxChildren: number): string {
     '3. edges 的 from 用 "child-1"、"child-2"……按 children 数组顺序编号；to 固定为输入父节点的 id。',
     `4. 子节点 type 取值：${NODE_TYPES.filter((t) => t !== 'goal').join('/')}；前置依赖边用 requires。`,
     `5. 边 type 取值：${EDGE_TYPES.join('/')}。`,
-    '6. 定义/事实/技能类节点 → status 用对应 atomic_*，children 与 edges 为空数组。',
-    '7. 主题太宽或目标模糊 → ill_structured，children 与 edges 为空数组。',
-    '8. 找不到依据 → unknown，children 与 edges 为空数组。',
-    `9. children 最多 ${maxChildren} 个，按对目标的重要性排序。`,
-    '10. confidence 为 0 到 1 的小数；oneLine/whyNeeded/warrant 用中文，quote 保留论文原文语言。',
+    '6. 定义/事实/技能类节点 → status 用对应 atomic_*，children 与 edges 为空数组，stopReason 用一句话说明为什么到此为止。',
+    `7. 主题太宽或目标模糊 → ill_structured，children 与 edges 为空数组；lenses 给 2-3 个最合适的视角，取值：${LENSES.join('/')}；questions 给 3 个帮用户收敛目标的问题，每条不超过 200 字。`,
+    '8. 来源冲突或学界有争议 → contested，children 至少 2 个，edges 必须同时包含 type=supports 和 type=contradicts，分别表示支持/反对两支。',
+    '9. 源文未覆盖 → insufficient_source；找不到依据 → unknown；两者 children 与 edges 均为空数组，stopReason 说明缺什么。',
+    `10. children 最多 ${maxChildren} 个，按对目标的重要性排序。`,
+    '11. confidence 为 0 到 1 的小数；oneLine/whyNeeded/warrant 用中文，quote 保留论文原文语言。',
   ].join('\n')
 }
 
@@ -142,6 +143,9 @@ interface ValidatedOutput {
   status: string
   children: (RawChild & { id: string })[]
   edges: { id: string; from: string; to: string; type: string; warrant: string; confidence: number; required: boolean }[]
+  stopReason?: string
+  lenses?: string[]
+  questions?: string[]
 }
 
 function validateModelOutput(raw: unknown, input: ExpandInput): ValidatedOutput | null {
@@ -151,7 +155,28 @@ function validateModelOutput(raw: unknown, input: ExpandInput): ValidatedOutput 
   if (!Array.isArray(o.children) || !Array.isArray(o.edges)) return null
 
   if (o.status !== 'structured' && o.status !== 'contested') {
-    return { status: o.status, children: [], edges: [] }
+    const out: ValidatedOutput = { status: o.status, children: [], edges: [] }
+    if (o.status === 'ill_structured') {
+      if (Array.isArray(o.lenses)) {
+        const lenses: string[] = []
+        for (const v of o.lenses) {
+          if (includes(LENSES, v) && !lenses.includes(v)) lenses.push(v)
+          if (lenses.length >= 3) break
+        }
+        if (lenses.length > 0) out.lenses = lenses
+      }
+      if (Array.isArray(o.questions)) {
+        const questions: string[] = []
+        for (const v of o.questions) {
+          if (isNonEmptyString(v)) questions.push(v.slice(0, 200))
+          if (questions.length >= 3) break
+        }
+        if (questions.length > 0) out.questions = questions
+      }
+    } else if (isNonEmptyString(o.stopReason)) {
+      out.stopReason = o.stopReason.slice(0, 300)
+    }
+    return out
   }
 
   const children: (RawChild & { id: string })[] = []
@@ -227,12 +252,7 @@ async function verifyExpansion(
   result: ValidatedOutput,
   input: ExpandInput,
   baseUrl: string, apiKey: string, model: string,
-): Promise<{
-  status: string
-  children: ValidatedOutput['children']
-  edges: ValidatedOutput['edges']
-  verification: VerificationSummary
-}> {
+): Promise<ValidatedOutput & { verification: VerificationSummary }> {
   const checked = result.children.length
   if (checked === 0) {
     return {

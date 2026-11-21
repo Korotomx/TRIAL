@@ -57,6 +57,9 @@ export interface ExpandResponse {
   status: DecompositionStatus
   children: ExpandChild[]
   edges: GraphEdge[]
+  stopReason?: string
+  lenses?: Lens[]
+  questions?: string[]
   verification: {
     checked: number
     substringDropped: number

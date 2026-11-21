@@ -10,6 +10,7 @@ import {
 import '@xyflow/react/dist/style.css'
 import { layoutGraph, type GraphNodeFlow } from '../graph/layout'
 import { sampleGraph } from '../graph/sample'
+import { stateFixtureGraph } from '../graph/stateFixtures'
 import {
   computeLevels,
   computeNeededIds,
@@ -18,7 +19,7 @@ import {
   type DetailLevel,
   type MasteryState,
 } from '../graph/visibility'
-import type { GraphData, GraphEdge, GraphNode } from '../types/graph'
+import type { GraphData, GraphEdge, GraphNode, Lens } from '../types/graph'
 import {
   apiErrorMessage,
   expandNode,
@@ -62,6 +63,7 @@ export default function Canvas() {
     { nodeId: string; message: string } | null
   >(null)
   const [emptyExpandIds, setEmptyExpandIds] = useState<Set<string>>(new Set())
+  const [refineLens, setRefineLens] = useState<Record<string, Lens>>({})
   const [toast, setToast] = useState<{ key: number; message: string } | null>(
     null,
   )
@@ -131,15 +133,30 @@ export default function Canvas() {
     return () => clearTimeout(timer)
   }, [toast])
 
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('states') !== '1') return
+    setGraphMode('sample')
+    setGraph(stateFixtureGraph)
+    setMastery(
+      Object.fromEntries(stateFixtureGraph.nodes.map((n) => [n.id, n.mastery])),
+    )
+  }, [])
+
   const showToast = (message: string) =>
     setToast({ key: Date.now(), message })
 
-  const handleExpandNode = async (id: string, baseGraph?: GraphData) => {
+  const handleExpandNode = async (
+    id: string,
+    lensOverride?: Lens,
+    baseGraph?: GraphData,
+  ) => {
     const g = baseGraph ?? graph
     if (!g || graphMode !== 'live') return
     if (inflightRef.current || expandingId) return
     const parent = g.nodes.find((n) => n.id === id)
-    if (!parent || parent.childrenLoaded || parent.status !== 'structured') return
+    if (!parent) return
+    const refining = lensOverride !== undefined && parent.status === 'ill_structured'
+    if (!refining && (parent.childrenLoaded || parent.status !== 'structured')) return
 
     inflightRef.current = id
     setExpandingId(id)
@@ -155,19 +172,26 @@ export default function Canvas() {
           type: parent.type,
           status: parent.status,
         },
-        lens: g.lens,
+        lens: lensOverride ?? g.lens,
         maxChildren: 3,
         paperText,
       })
 
-      if (res.status !== 'structured' || res.children.length === 0) {
+      if (res.children.length === 0) {
         setGraph((prev) =>
           prev
             ? {
                 ...prev,
                 nodes: prev.nodes.map((n) =>
                   n.id === id
-                    ? { ...n, status: res.status, childrenLoaded: true }
+                    ? {
+                        ...n,
+                        status: res.status,
+                        childrenLoaded: true,
+                        stopReason: res.stopReason,
+                        lenses: res.lenses,
+                        questions: res.questions,
+                      }
                     : n,
                 ),
               }
@@ -238,7 +262,14 @@ export default function Canvas() {
         nodes: [
           ...g.nodes.map((n) =>
             n.id === id
-              ? { ...n, status: res.status, childrenLoaded: true }
+              ? {
+                  ...n,
+                  status: res.status,
+                  childrenLoaded: true,
+                  stopReason: res.stopReason,
+                  lenses: res.lenses,
+                  questions: res.questions,
+                }
               : n,
           ),
           ...newNodes,
@@ -262,6 +293,21 @@ export default function Canvas() {
     }
   }
 
+  const handleRefineLens = (id: string, lens: Lens) => {
+    setRefineLens((prev) => ({ ...prev, [id]: lens }))
+    if (graphMode !== 'live') {
+      showToast('示例模式：正式流程会按该 lens 重新请求')
+      return
+    }
+    void handleExpandNode(id, lens)
+  }
+
+  const handleRetryExpand = (id: string) => {
+    const node = graph?.nodes.find((n) => n.id === id)
+    const lens = node?.status === 'ill_structured' ? refineLens[id] : undefined
+    void handleExpandNode(id, lens)
+  }
+
   const handleTargetConfirm = (target: TargetCandidate, text: string) => {
     const goal = buildGoalNode(target)
     const nextGraph: GraphData = {
@@ -281,8 +327,9 @@ export default function Canvas() {
     setOnlyMainline(false)
     setExpandError(null)
     setEmptyExpandIds(new Set())
+    setRefineLens({})
     setToast(null)
-    void handleExpandNode('goal', nextGraph)
+    void handleExpandNode('goal', undefined, nextGraph)
   }
 
   const handleLoadSample = () => {
@@ -299,6 +346,7 @@ export default function Canvas() {
     setOnlyMainline(false)
     setExpandError(null)
     setEmptyExpandIds(new Set())
+    setRefineLens({})
     setToast(null)
   }
 
@@ -387,7 +435,7 @@ export default function Canvas() {
           <span>展开失败：{expandError.message}</span>
           <button
             type="button"
-            onClick={() => void handleExpandNode(expandError.nodeId)}
+            onClick={() => handleRetryExpand(expandError.nodeId)}
             disabled={expandingId !== null}
             className="shrink-0 rounded border border-red-800 px-3 py-1 text-xs text-red-200 hover:bg-red-900/40 disabled:cursor-not-allowed disabled:opacity-50"
           >
@@ -431,6 +479,7 @@ export default function Canvas() {
         </div>
         <Inspector
           node={selectedNode}
+          graph={graph}
           onClose={() => setSelectedNodeId(null)}
           masteryState={selectedNode ? mastery[selectedNode.id] : 'unknown'}
           onToggleKnown={() => selectedNode && handleToggleKnown(selectedNode.id)}
@@ -444,8 +493,12 @@ export default function Canvas() {
           }
           emptyExpand={selectedNode ? emptyExpandIds.has(selectedNode.id) : false}
           onFetchExpand={() =>
-            selectedNode && void handleExpandNode(selectedNode.id)
+            selectedNode && handleRetryExpand(selectedNode.id)
           }
+          onRefineLens={(lens) =>
+            selectedNode && handleRefineLens(selectedNode.id, lens)
+          }
+          selectedLens={selectedNode ? refineLens[selectedNode.id] ?? null : null}
         />
       </div>
       <DetailBar

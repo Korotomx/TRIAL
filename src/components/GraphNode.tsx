@@ -1,12 +1,39 @@
 import { Handle, Position, type NodeProps } from '@xyflow/react'
 import type { GraphNodeFlow } from '../graph/layout'
-import type { NodeType } from '../types/graph'
+import type { DecompositionStatus, NodeType } from '../types/graph'
 
 const typeBarColors: Partial<Record<NodeType, string>> = {
   goal: '#a855f7',
   concept: '#3b82f6',
   claim: '#f97316',
   evidence: '#22c55e',
+}
+
+const statusBadgeLabels: Partial<Record<DecompositionStatus, string>> = {
+  atomic_definition: '定义',
+  atomic_fact: '事实',
+  atomic_skill: '技能',
+  ill_structured: '结构不良',
+  contested: '争议',
+  insufficient_source: '源不足',
+  unknown: '未知',
+}
+
+const statusBadgeClasses: Partial<Record<DecompositionStatus, string>> = {
+  atomic_definition: 'border-slate-600 bg-slate-800 text-slate-300',
+  atomic_fact: 'border-slate-600 bg-slate-800 text-slate-300',
+  atomic_skill: 'border-slate-600 bg-slate-800 text-slate-300',
+  ill_structured: 'border-amber-700 bg-amber-950 text-amber-300',
+  contested: 'border-red-700 bg-red-950 text-red-300',
+  insufficient_source: 'border-dashed border-slate-500 bg-slate-900 text-slate-400',
+  unknown: 'border-gray-600 bg-gray-800 text-gray-400',
+}
+
+function cardBorderClass(status: DecompositionStatus): string {
+  if (status === 'insufficient_source') return 'border-dashed border-slate-500'
+  if (status === 'contested') return 'border-red-700'
+  if (status === 'unknown') return 'border-gray-600'
+  return 'border-slate-700'
 }
 
 function confidenceDotClass(confidence: number): string {
@@ -33,13 +60,29 @@ export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlo
 
   return (
     <div
-      className={`fade-in relative flex h-24 w-[220px] flex-col rounded-lg border border-slate-700 bg-slate-900 shadow-lg ${
-        selected ? 'ring-2 ring-sky-400' : ''
-      } ${isKnown ? 'opacity-60' : ''}`}
+      className={`fade-in relative flex h-24 w-[220px] flex-col rounded-lg border ${cardBorderClass(node.status)} ${
+        node.status === 'unknown' ? 'bg-gray-900' : 'bg-slate-900'
+      } shadow-lg ${selected ? 'ring-2 ring-sky-400' : ''} ${
+        isKnown ? 'opacity-60' : ''
+      }`}
     >
       {isKnown && (
         <span className="absolute -right-1.5 -top-1.5 z-10 flex h-4 w-4 items-center justify-center rounded-full bg-green-500 text-[10px] leading-none text-white">
           ✓
+        </span>
+      )}
+      {node.status !== 'structured' && (
+        <span
+          className={`absolute -top-2 right-4 z-10 whitespace-nowrap rounded-full border px-1.5 text-[9px] leading-4 ${
+            statusBadgeClasses[node.status] ?? 'border-slate-600 bg-slate-800 text-slate-300'
+          }`}
+        >
+          {statusBadgeLabels[node.status] ?? node.status}
+        </span>
+      )}
+      {node.status === 'unknown' && (
+        <span className="pointer-events-none absolute right-2 top-6 text-2xl font-bold leading-none text-gray-700">
+          ?
         </span>
       )}
       <Handle type="target" position={Position.Bottom} />

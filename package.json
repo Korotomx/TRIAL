@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "check:verify": "node dev/verify-check.mjs",
     "check:expand": "node dev/integration-check.mjs",
+    "check:states": "node dev/states-check.mjs",
     "check:targets": "node dev/targets-check.mjs"
   },
   "dependencies": {

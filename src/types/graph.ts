@@ -38,6 +38,8 @@ export interface GraphNode {
   effortMin?: number
   childrenLoaded: boolean
   stopReason?: string
+  lenses?: Lens[]
+  questions?: string[]
 }
 
 export interface GraphEdge {
