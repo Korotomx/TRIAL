@@ -241,7 +241,9 @@ async function verifyExpansion(
   const anchoredIds = new Set(anchored.map((c) => c.id))
   let edges = result.edges.filter((e) => anchoredIds.has(e.from))
 
-  const verdicts = await judgeQuotes(baseUrl, apiKey, model, anchored)
+  const verdicts = anchored.length > 0
+    ? await judgeQuotes(baseUrl, apiKey, model, anchored)
+    : null
   const applied = applyVerdicts(anchored, verdicts)
   const finalIds = new Set(applied.children.map((c) => c.id))
   edges = edges.filter((e) => finalIds.has(e.from))
