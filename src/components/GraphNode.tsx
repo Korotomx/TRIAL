@@ -1,6 +1,7 @@
 import { Handle, Position, type NodeProps } from '@xyflow/react'
 import type { GraphNodeFlow } from '../graph/layout'
 import type { DecompositionStatus, NodeType } from '../types/graph'
+import { evidenceLabel } from '../lib/confidence'
 import { supportInfo } from './EvidenceDrawer'
 
 const typeBarColors: Partial<Record<NodeType, string>> = {
@@ -104,10 +105,10 @@ export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlo
       <Handle type="target" position={Position.Bottom} />
       <div className="h-1 shrink-0 rounded-t-lg" style={{ backgroundColor: barColor }} />
       <div className="flex min-h-0 flex-1 flex-col px-3 py-1.5">
-        <p className="line-clamp-2 text-sm font-medium leading-5 text-mist-100">
+        <p className="line-clamp-2 text-sm font-medium leading-5 text-mist-100" title={node.title}>
           {node.title}
         </p>
-        <p className="line-clamp-2 text-xs leading-4 text-mist-500">
+        <p className="line-clamp-2 text-xs leading-4 text-mist-500" title={node.oneLine}>
           {node.oneLine}
         </p>
         <div className="mt-auto flex items-center justify-between">
@@ -116,7 +117,7 @@ export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlo
           </span>
           <span
             className={`h-2 w-2 rounded-full ${confidenceDotClass(node.confidence)}`}
-            title={`置信度 ${node.confidence}`}
+            title={`模型自评 ${Math.round(node.confidence * 100)}% · ${evidenceLabel(node.source)}`}
           />
         </div>
       </div>

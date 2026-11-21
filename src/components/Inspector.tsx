@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react'
 import type {
   DecompositionStatus,
   GraphData,
@@ -6,6 +7,7 @@ import type {
   NodeType,
 } from '../types/graph'
 import type { MasteryState } from '../graph/visibility'
+import { evidenceLabel } from '../lib/confidence'
 
 const typeLabels: Record<NodeType, string> = {
   goal: '目标',
@@ -79,6 +81,20 @@ export default function Inspector({
   selectedLens = null,
   onOpenEvidence,
 }: InspectorProps) {
+  const [showConfidenceHelp, setShowConfidenceHelp] = useState(false)
+  const confidenceHelpRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!showConfidenceHelp) return
+    const handlePointerDown = (event: PointerEvent) => {
+      if (!confidenceHelpRef.current?.contains(event.target as Node)) {
+        setShowConfidenceHelp(false)
+      }
+    }
+    document.addEventListener('pointerdown', handlePointerDown)
+    return () => document.removeEventListener('pointerdown', handlePointerDown)
+  }, [showConfidenceHelp])
+
   if (!node) {
     return (
       <aside className="panel w-80 shrink-0 p-5 max-md:hidden">
@@ -146,10 +162,10 @@ export default function Inspector({
         </button>
       </div>
 
-      <h2 className="mt-3 text-base font-semibold leading-6 text-mist-100">
+      <h2 className="mt-3 break-words text-base font-semibold leading-6 text-mist-100">
         {node.title}
       </h2>
-      <p className="mt-1 text-sm leading-5 text-mist-500">{node.oneLine}</p>
+      <p className="mt-1 break-words text-sm leading-5 text-mist-500">{node.oneLine}</p>
 
       {node.status === 'contested' && (
         <section className="mt-4 grid grid-cols-2 gap-2">
@@ -186,7 +202,7 @@ export default function Inspector({
 
       <section className="mt-4">
         <h3 className="text-xs font-medium text-mist-500">为什么需要</h3>
-        <p className="mt-1 text-sm leading-5 text-mist-300">{node.whyNeeded}</p>
+        <p className="mt-1 break-words text-sm leading-5 text-mist-300">{node.whyNeeded}</p>
       </section>
 
       {node.source && (
@@ -194,7 +210,7 @@ export default function Inspector({
           <h3 className="text-xs font-medium text-mist-500">
             原文 · {node.source.section ?? node.source.docId}
           </h3>
-          <blockquote className="mt-1 select-text border-l-2 border-ink-700 pl-3 text-sm italic leading-5 text-mist-300">
+          <blockquote className="mt-1 select-text whitespace-pre-wrap break-words border-l-2 border-ink-700 pl-3 text-sm italic leading-5 text-mist-300">
             {node.source.quote}
           </blockquote>
           <button
@@ -208,7 +224,30 @@ export default function Inspector({
       )}
 
       <section className="mt-4 flex items-center gap-4 text-xs text-mist-500">
-        <span>置信度 {(node.confidence * 100).toFixed(0)}%</span>
+        <div className="relative flex items-center gap-1" ref={confidenceHelpRef}>
+          <span>置信度 {(node.confidence * 100).toFixed(0)}%</span>
+          <button
+            type="button"
+            onClick={() => setShowConfidenceHelp((v) => !v)}
+            aria-label="置信度说明"
+            aria-expanded={showConfidenceHelp}
+            className="btn btn-ghost h-10 w-10 shrink-0 px-0 text-xs leading-none text-mist-500 hover:text-mist-100 md:h-6 md:w-6"
+          >
+            ?
+          </button>
+          {showConfidenceHelp && (
+            <div className="absolute left-0 top-full z-20 mt-1 w-64 rounded-lg border border-ink-600 bg-ink-800 p-3 text-left text-[11px] leading-5 text-mist-300 shadow-xl">
+              <p className="font-medium text-mist-100">
+                模型自评 {(node.confidence * 100).toFixed(0)}%（未校准）
+              </p>
+              <p className="mt-1">证据：{evidenceLabel(node.source)}</p>
+              <p className="mt-1 text-mist-500">
+                参考阈值：≥0.7 高，可直接用；0.4–0.7 中，建议对照原文；&lt;0.4
+                低，视为待验证
+              </p>
+            </div>
+          )}
+        </div>
         {node.effortMin !== undefined && <span>预计 {node.effortMin} 分钟</span>}
       </section>
 

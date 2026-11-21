@@ -92,20 +92,20 @@ export default function EvidenceDrawer({ node, onClose }: EvidenceDrawerProps) {
           </button>
         </div>
 
-        <h2 className="mt-3 text-base font-semibold leading-6 text-mist-100">
+        <h2 className="mt-3 break-words text-base font-semibold leading-6 text-mist-100">
           {node.title}
         </h2>
 
         <section className="mt-4">
           <h3 className="text-xs font-medium text-mist-500">节点主张</h3>
-          <p className="mt-1 text-sm leading-5 text-mist-300">{node.oneLine}</p>
+          <p className="mt-1 break-words text-sm leading-5 text-mist-300">{node.oneLine}</p>
         </section>
 
         <section className="mt-4">
           <h3 className="text-xs font-medium text-mist-500">
             原文引文 · {source.section ?? source.docId}
           </h3>
-          <blockquote className="mt-1 select-text whitespace-pre-wrap border-l-2 border-ink-600 bg-ink-800/50 pl-3 pr-2 py-2 font-mono text-xs leading-5 text-mist-100">
+          <blockquote className="mt-1 select-text whitespace-pre-wrap break-words border-l-2 border-ink-600 bg-ink-800/50 pl-3 pr-2 py-2 font-mono text-xs leading-5 text-mist-100">
             {source.quote}
           </blockquote>
         </section>
@@ -119,7 +119,7 @@ export default function EvidenceDrawer({ node, onClose }: EvidenceDrawerProps) {
 
         <section className="mt-4">
           <h3 className="text-xs font-medium text-mist-500">理由</h3>
-          <p className="mt-1 text-sm leading-5 text-mist-300">
+          <p className="mt-1 break-words text-sm leading-5 text-mist-300">
             {source.supportReason || info.defaultReason}
           </p>
         </section>

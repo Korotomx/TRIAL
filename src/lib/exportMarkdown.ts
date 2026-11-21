@@ -1,5 +1,7 @@
 import type { GraphData, GraphNode, Lens } from '../types/graph'
 import type { MasteryState } from '../graph/visibility'
+// dev/export-check.mjs 由 Node 直接运行，需显式 .ts 扩展名
+import { confidenceLine } from './confidence.ts'
 
 const lensLabels: Record<Lens, string> = {
   argument: '论证',
@@ -66,6 +68,11 @@ export function buildLearningPlanMarkdown(
   const lines: string[] = []
   lines.push(`# 先修学习计划：${graph.target}`)
   lines.push('')
+  const goalNode = graph.nodes.find((n) => n.type === 'goal')
+  if (goalNode) {
+    lines.push(goalNode.oneLine)
+    lines.push('')
+  }
   lines.push(
     `> 视角 ${lensLabels[graph.lens]} · 生成于 ${today()} · 已跳过 ${skipNodes.length} 项`,
   )
@@ -81,7 +88,7 @@ export function buildLearningPlanMarkdown(
         `   - 原文：${n.source.section ?? n.source.docId} — "${n.source.quote}"`,
       )
     }
-    lines.push(`   - 置信度 ${Math.round(n.confidence * 100)}%`)
+    lines.push(`   - ${confidenceLine(n.confidence, n.source)}`)
     if (n.source?.supportReason) {
       lines.push(`   - 理由：${n.source.supportReason}`)
     }

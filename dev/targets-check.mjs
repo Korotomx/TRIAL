@@ -48,6 +48,7 @@ assert.equal(data.candidates.length, 3)
 assert.deepEqual(data.candidates.map((c) => c.type), ['conclusion', 'method', 'section'])
 assert.deepEqual(data.candidates.map((c) => c.lens), ['concept', 'method', 'argument'])
 assert.equal(data.recommended, 0)
+assert.equal(data.candidates[0].gloss, '推荐理由')
 
 // 1b. Normalized dedup keeps the first occurrence (case/whitespace variants).
 mockPayload = {
@@ -63,6 +64,41 @@ data = await response.json()
 assert.equal(data.candidates.length, 2)
 assert.equal(data.candidates[0].title, 'Self-Attention 替代 Recurrence')
 assert.equal(data.candidates[1].lens, 'concept')
+assert.equal(data.candidates[0].gloss, '推荐理由')
+
+// 1c. gloss: model value kept (<=80), long value truncated to 120,
+//     missing/blank value falls back to reason sliced to 80.
+const shortGloss = '让模型一次看到整句，而不是像 RNN 那样一个词一个词往后传'
+mockPayload = {
+  candidates: [candidate('候选甲', 'conclusion', { gloss: shortGloss })],
+  recommended: 0,
+}
+response = await post({ paperText })
+data = await response.json()
+assert.equal(data.candidates[0].gloss, shortGloss)
+assert.ok(data.candidates[0].gloss.length <= 80)
+
+mockPayload = {
+  candidates: [candidate('候选乙', 'concept', { gloss: '这'.repeat(130) })],
+  recommended: 0,
+}
+response = await post({ paperText })
+data = await response.json()
+assert.equal(data.candidates[0].gloss.length, 120)
+
+const longReason = '理'.repeat(100)
+mockPayload = {
+  candidates: [
+    candidate('候选丙', 'method', { reason: longReason, gloss: '   ' }),
+    candidate('候选丁', 'section', { reason: longReason }),
+  ],
+  recommended: 0,
+}
+response = await post({ paperText })
+data = await response.json()
+assert.equal(data.candidates[0].gloss, longReason.slice(0, 80))
+assert.equal(data.candidates[0].gloss.length, 80)
+assert.equal(data.candidates[1].gloss, longReason.slice(0, 80))
 
 // 2. Out-of-range or non-integer recommended falls back to 0; valid one kept.
 mockPayload = {

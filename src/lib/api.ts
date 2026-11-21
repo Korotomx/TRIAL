@@ -9,6 +9,7 @@ export type TargetType = 'conclusion' | 'method' | 'concept' | 'section'
 
 export interface TargetCandidate {
   title: string
+  gloss: string
   type: TargetType
   reason: string
   confidence: number

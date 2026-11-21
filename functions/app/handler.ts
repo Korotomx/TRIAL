@@ -109,6 +109,8 @@ function buildSystemPrompt(maxChildren: number): string {
     '9. 源文未覆盖 → insufficient_source；找不到依据 → unknown；两者 children 与 edges 均为空数组，stopReason 说明缺什么。',
     `10. children 最多 ${maxChildren} 个，按对目标的重要性排序。`,
     '11. confidence 为 0 到 1 的小数；oneLine/whyNeeded/warrant 用中文，quote 保留论文原文语言。',
+    '12. whyNeeded 必须回答「这个前置在整条推导里承担什么、为什么非它不可」，不能只写「需要先学 X」。',
+    '13. 对常被当成任意设计选择的定义/函数（如 sigmoid、softmax），oneLine/whyNeeded 要写出约束它的条件（归一化、最小假设等），不要只给定义。',
   ].join('\n')
 }
 
@@ -382,7 +384,7 @@ function buildTargetsSystemPrompt(): string {
   return [
     '你是论文学习目标抽取器。从 user 消息里的 paperText 抽取最多 3 个候选学习目标。',
     '只输出一个 JSON 对象，不要输出任何其他文字、解释或 Markdown 代码块。',
-    '格式：{"candidates":[{"title":"...","type":"conclusion","reason":"...","confidence":0.92}],"recommended":0}',
+    '格式：{"candidates":[{"title":"...","gloss":"...","type":"conclusion","reason":"...","confidence":0.92}],"recommended":0}',
     '规则：',
     '1. 按优先级排序：主结论/核心主张 → 关键方法/核心概念 → 某章节的具体主张；不足 3 个就返回实际数量，但至少 1 个。',
     `2. type 只能是 ${TARGET_TYPES.join(' | ')}。`,
@@ -391,14 +393,17 @@ function buildTargetsSystemPrompt(): string {
     '   反例：Transformer 是一种仅基于注意力机制、摒弃循环和卷积的网络架构',
     '   正例：self-attention 可以替代 recurrence 完成序列转换',
     '5. title 用中文一句话、保留关键英文术语，不超过 200 字；reason 用中文说明推荐理由，不超过 300 字；confidence 为 0 到 1 的小数。',
-    '6. 候选之间不要重复同一主张。',
-    '7. recommended 是主结论候选在 candidates 中的下标（从 0 开始）。',
-    '8. 只能依据 paperText 抽取，不要编造论文没有的主张。',
+    '6. title 可以保留关键术语，但 gloss 必须用日常中文解释这个目标，不引入新的未解释术语；如果 title 里的术语会挡住理解，先用一句人话说明它是什么。gloss 不超过 80 字。',
+    '   正例：title「self-attention 可以替代 recurrence 完成序列转换」gloss「让模型一次看到整句，而不是像 RNN 那样一个词一个词往后传」',
+    '7. 候选之间不要重复同一主张。',
+    '8. recommended 是主结论候选在 candidates 中的下标（从 0 开始）。',
+    '9. 只能依据 paperText 抽取，不要编造论文没有的主张。',
   ].join('\n')
 }
 
 interface TargetCandidate {
   title: string
+  gloss: string
   type: string
   reason: string
   confidence: number
@@ -435,8 +440,11 @@ function validateTargetsOutput(raw: unknown): { candidates: TargetCandidate[]; r
     const key = normalizeForMatch(c.title)
     if (seenTitles.has(key)) continue
     seenTitles.add(key)
+    const gloss = isNonEmptyString(c.gloss)
+      ? c.gloss.slice(0, 120)
+      : c.reason.slice(0, 80)
     candidates.push({
-      title: c.title, type: c.type, reason: c.reason,
+      title: c.title, gloss, type: c.type, reason: c.reason,
       confidence: c.confidence, lens: LENS_BY_TARGET_TYPE[c.type],
     })
   }

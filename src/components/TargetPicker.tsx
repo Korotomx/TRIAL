@@ -10,6 +10,7 @@ import { defaultPaperText } from '../lib/paperText'
 import { sampleGraph } from '../graph/sample'
 import { encoderSample } from '../graph/encoderSample'
 import type { GraphData, Lens } from '../types/graph'
+import ExpandableText from './ExpandableText'
 
 const MAX_PAPER_CHARS = 40_000
 
@@ -119,28 +120,6 @@ export default function TargetPicker({ onConfirm, onLoadSample }: TargetPickerPr
           </button>
         </div>
 
-        <div>
-          <h2 className="text-sm font-medium text-mist-300">
-            内置示例（无需 API）
-          </h2>
-          <div className="mt-2 grid grid-cols-1 gap-3 md:grid-cols-2">
-            {builtInExamples.map((example) => (
-              <button
-                key={example.title}
-                type="button"
-                onClick={() => onLoadSample(example.graph)}
-                className="panel p-4 text-left transition-colors hover:border-accent-500"
-              >
-                <span className="badge badge-accent">{example.lensLabel}</span>
-                <h3 className="mt-2 text-sm font-semibold leading-5 text-mist-100">
-                  {example.title}
-                </h3>
-                <p className="mt-1 text-xs text-mist-500">{example.meta}</p>
-              </button>
-            ))}
-          </div>
-        </div>
-
         {error && (
           <div className="flex items-center justify-between gap-3 rounded-lg border border-danger-400/40 bg-danger-400/10 p-3 text-sm text-danger-400">
             <span>提取失败：{error}</span>
@@ -160,11 +139,18 @@ export default function TargetPicker({ onConfirm, onLoadSample }: TargetPickerPr
               选一个学习目标（{result.candidates.length} 个候选）
             </h2>
             {result.candidates.map((candidate, i) => (
-              <button
+              <div
                 key={`${candidate.title}-${i}`}
-                type="button"
+                role="button"
+                tabIndex={0}
                 onClick={() => setSelected(i)}
-                className={`panel relative w-full p-4 text-left transition-colors ${
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    setSelected(i)
+                  }
+                }}
+                className={`panel relative w-full cursor-pointer p-4 text-left transition-colors ${
                   selected === i
                     ? 'border-accent-500'
                     : 'hover:border-ink-600'
@@ -178,6 +164,9 @@ export default function TargetPicker({ onConfirm, onLoadSample }: TargetPickerPr
                 <h3 className="pr-16 text-sm font-semibold leading-5 text-mist-100">
                   {candidate.title}
                 </h3>
+                <p className="mt-1 line-clamp-2 text-xs leading-5 text-mist-300" title={candidate.gloss}>
+                  {candidate.gloss}
+                </p>
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   <span className="badge badge-neutral">
                     {typeLabels[candidate.type]}
@@ -186,13 +175,15 @@ export default function TargetPicker({ onConfirm, onLoadSample }: TargetPickerPr
                     {lensLabels[candidate.lens]}
                   </span>
                 </div>
-                <p className="mt-2 line-clamp-3 text-xs leading-5 text-mist-500">
-                  {candidate.reason}
-                </p>
+                <ExpandableText
+                  text={candidate.reason}
+                  lines={3}
+                  className="mt-2 text-xs leading-5 text-mist-500"
+                />
                 <p className="mt-2 text-[11px] text-mist-500">
                   置信度 {Math.round(candidate.confidence * 100)}%
                 </p>
-              </button>
+              </div>
             ))}
             <button
               type="button"
@@ -213,6 +204,28 @@ export default function TargetPicker({ onConfirm, onLoadSample }: TargetPickerPr
             </button>
           </div>
         )}
+
+        <details className="mt-2 rounded-lg border border-ink-700 bg-ink-900/50 px-3 py-2">
+          <summary className="cursor-pointer py-1 text-xs text-mist-500">
+            内置示例（无需 API）· {builtInExamples.length} 个
+          </summary>
+          <div className="mt-2 grid grid-cols-1 gap-3 md:grid-cols-2">
+            {builtInExamples.map((example) => (
+              <button
+                key={example.title}
+                type="button"
+                onClick={() => onLoadSample(example.graph)}
+                className="panel p-4 text-left transition-colors hover:border-accent-500"
+              >
+                <span className="badge badge-accent">{example.lensLabel}</span>
+                <h3 className="mt-2 text-sm font-semibold leading-5 text-mist-100">
+                  {example.title}
+                </h3>
+                <p className="mt-1 text-xs text-mist-500">{example.meta}</p>
+              </button>
+            ))}
+          </div>
+        </details>
       </div>
     </div>
   )

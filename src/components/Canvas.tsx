@@ -65,9 +65,7 @@ function buildGoalNode(candidate: TargetCandidate): GraphNode {
     id: 'goal',
     type: 'goal',
     title: candidate.title,
-    oneLine: candidate.reason
-      ? candidate.reason.slice(0, 80)
-      : `目标：${candidate.title}`,
+    oneLine: candidate.gloss,
     whyNeeded: '这是整张图的落脚点',
     source: null,
     status: 'structured',
