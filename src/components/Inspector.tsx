@@ -81,7 +81,7 @@ export default function Inspector({
 }: InspectorProps) {
   if (!node) {
     return (
-      <aside className="panel w-80 shrink-0 p-5">
+      <aside className="panel w-80 shrink-0 p-5 max-md:hidden">
         <h2 className="text-sm font-semibold text-mist-100">节点检查器</h2>
         <p className="mt-3 text-sm text-mist-500">
           点击任意节点，查看它为什么在这里
@@ -111,8 +111,18 @@ export default function Inspector({
     graph?.nodes.find((n) => n.id === id)?.title ?? id
 
   return (
-    <aside className="panel flex w-80 shrink-0 flex-col overflow-y-auto p-5">
-      <div className="flex items-start justify-between gap-2">
+    <>
+      <div
+        className="fixed inset-0 z-40 bg-ink-950/60 md:hidden"
+        onClick={onClose}
+        aria-hidden="true"
+      />
+      <aside className="panel flex w-80 shrink-0 flex-col overflow-y-auto p-5 max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-50 max-md:max-h-[62vh] max-md:w-auto max-md:shrink max-md:rounded-t-2xl max-md:rounded-b-none max-md:bg-ink-900 max-md:pb-[calc(1.25rem+env(safe-area-inset-bottom))] max-md:shadow-2xl">
+        <div
+          className="mx-auto mb-2 h-1 w-10 shrink-0 rounded-full bg-ink-600 md:hidden"
+          aria-hidden="true"
+        />
+        <div className="flex items-start justify-between gap-2">
         <div className="flex flex-wrap gap-1.5">
           <span className="badge badge-neutral">
             {typeLabels[node.type]}
@@ -130,7 +140,7 @@ export default function Inspector({
           type="button"
           onClick={onClose}
           aria-label="关闭检查器"
-          className="btn btn-ghost h-7 px-1.5 text-lg leading-none hover:text-mist-100"
+          className="btn btn-ghost h-10 w-10 shrink-0 px-0 text-lg leading-none hover:text-mist-100 md:h-7 md:w-auto md:px-1.5"
         >
           ×
         </button>
@@ -190,7 +200,7 @@ export default function Inspector({
           <button
             type="button"
             onClick={onOpenEvidence}
-            className="btn btn-sm btn-secondary mt-2"
+            className="btn btn-sm btn-secondary mt-2 h-10 md:h-7"
           >
             查看证据
           </button>
@@ -217,7 +227,7 @@ export default function Inspector({
                     type="button"
                     disabled={expanding}
                     onClick={() => onRefineLens?.(lens)}
-                    className={`btn btn-sm rounded-full ${
+                    className={`btn btn-sm h-10 rounded-full md:h-7 ${
                       selectedLens === lens
                         ? 'border-warning-400 bg-warning-400/15 text-warning-400'
                         : 'btn-secondary'
@@ -265,7 +275,7 @@ export default function Inspector({
           type="button"
           disabled={expanding}
           onClick={onFetchExpand}
-          className="btn mt-5 w-full border-accent-600 bg-accent-500/15 text-accent-400 hover:bg-accent-500/25"
+          className="btn mt-5 h-10 w-full border-accent-600 bg-accent-500/15 text-accent-400 hover:bg-accent-500/25 md:h-8"
         >
           {expanding ? '展开中…' : '展开前置'}
         </button>
@@ -278,7 +288,7 @@ export default function Inspector({
             type="button"
             disabled={expanding}
             onClick={onFetchExpand}
-            className="btn btn-sm btn-danger mt-2"
+            className="btn btn-sm btn-danger mt-2 h-10 md:h-7"
           >
             重试
           </button>
@@ -294,7 +304,7 @@ export default function Inspector({
           type="button"
           disabled={node.type === 'goal'}
           onClick={onToggleKnown}
-          className={`btn flex-1 ${
+          className={`btn h-10 flex-1 md:h-8 ${
             masteryState === 'known'
               ? 'border-success-400/60 bg-success-400/15 text-success-400 hover:bg-success-400/25'
               : 'btn-secondary'
@@ -306,11 +316,12 @@ export default function Inspector({
           type="button"
           disabled={node.type === 'goal'}
           onClick={onMarkSkip}
-          className="btn btn-secondary flex-1"
+          className="btn btn-secondary h-10 flex-1 md:h-8"
         >
           不学
         </button>
       </div>
     </aside>
+    </>
   )
 }

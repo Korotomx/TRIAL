@@ -69,13 +69,13 @@ export default function EvidenceDrawer({ node, onClose }: EvidenceDrawerProps) {
   const info = supportInfo(source.support)
 
   return (
-    <div className="absolute inset-0 z-30" onClick={onClose}>
+    <div className="absolute inset-0 z-30 max-md:fixed max-md:z-[60]" onClick={onClose}>
       <div className="absolute inset-0 bg-ink-950/60" />
       <aside
-        className="panel absolute right-0 top-0 flex h-full w-96 max-w-full flex-col overflow-y-auto border-l border-ink-700 p-5 shadow-2xl"
+        className="panel absolute right-0 top-0 flex h-full w-96 max-w-full flex-col overflow-y-auto border-l border-ink-700 p-5 shadow-2xl max-md:inset-x-0 max-md:right-auto max-md:top-auto max-md:bottom-0 max-md:h-auto max-md:max-h-[80vh] max-md:w-full max-md:rounded-t-2xl max-md:rounded-b-none max-md:border-t max-md:border-l-0 max-md:bg-ink-900 max-md:pb-[calc(1.25rem+env(safe-area-inset-bottom))]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-2">
+        <div className="sticky top-0 z-10 -mx-5 -mt-5 flex items-start justify-between gap-2 border-b border-ink-800 bg-ink-900 px-5 py-3 md:static md:mx-0 md:mt-0 md:border-0 md:bg-transparent md:p-0">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="badge badge-neutral">
               {typeLabels[node.type]}
@@ -86,7 +86,7 @@ export default function EvidenceDrawer({ node, onClose }: EvidenceDrawerProps) {
             type="button"
             onClick={onClose}
             aria-label="关闭证据抽屉"
-            className="btn btn-ghost h-7 px-1.5 text-lg leading-none hover:text-mist-100"
+            className="btn btn-ghost h-10 w-10 shrink-0 px-0 text-lg leading-none hover:text-mist-100 md:h-7 md:w-auto md:px-1.5"
           >
             ×
           </button>

@@ -36,6 +36,7 @@ body,
 
 body {
   margin: 0;
+  overflow-x: hidden;
   background-color: var(--color-ink-950);
   background-image: radial-gradient(
     ellipse 90% 55% at 50% -12%,
@@ -242,6 +243,12 @@ body {
 }
 .react-flow__controls-button svg {
   fill: currentColor;
+}
+@media (max-width: 767px) {
+  .react-flow__controls-button {
+    width: 40px;
+    height: 40px;
+  }
 }
 .react-flow__minimap {
   border: 1px solid var(--color-ink-800);

@@ -83,7 +83,7 @@ export default function TargetPicker({ onConfirm, onLoadSample }: TargetPickerPr
 
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto flex max-w-3xl flex-col gap-5 py-6">
+      <div className="mx-auto flex max-w-3xl flex-col gap-4 py-2 md:gap-5 md:py-6">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-mist-100">
             先修 Prereq
@@ -101,7 +101,7 @@ export default function TargetPicker({ onConfirm, onLoadSample }: TargetPickerPr
             rows={10}
             aria-label="论文文本"
             placeholder="粘贴论文全文或关键章节…"
-            className="field resize-y leading-6"
+            className="field h-40 resize-y leading-6 md:h-auto"
           />
           <p className="mt-1 text-right text-xs text-mist-500">
             {text.length} / {MAX_PAPER_CHARS}
@@ -113,7 +113,7 @@ export default function TargetPicker({ onConfirm, onLoadSample }: TargetPickerPr
             type="button"
             disabled={loading || text.trim().length === 0}
             onClick={handleExtract}
-            className="btn btn-primary"
+            className="btn btn-primary h-10 w-full md:h-8 md:w-auto"
           >
             {loading ? '正在提取目标…' : '提取目标'}
           </button>
@@ -123,7 +123,7 @@ export default function TargetPicker({ onConfirm, onLoadSample }: TargetPickerPr
           <h2 className="text-sm font-medium text-mist-300">
             内置示例（无需 API）
           </h2>
-          <div className="mt-2 grid grid-cols-2 gap-3">
+          <div className="mt-2 grid grid-cols-1 gap-3 md:grid-cols-2">
             {builtInExamples.map((example) => (
               <button
                 key={example.title}
@@ -147,7 +147,7 @@ export default function TargetPicker({ onConfirm, onLoadSample }: TargetPickerPr
             <button
               type="button"
               onClick={handleExtract}
-              className="btn btn-sm btn-danger shrink-0"
+              className="btn btn-sm btn-danger h-10 shrink-0 md:h-7"
             >
               重试
             </button>
@@ -207,7 +207,7 @@ export default function TargetPicker({ onConfirm, onLoadSample }: TargetPickerPr
                   )
                 }
               }}
-              className="btn btn-primary mt-1"
+              className="btn btn-primary mt-1 h-10 w-full md:h-8 md:w-auto"
             >
               用这个目标生成图
             </button>

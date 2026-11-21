@@ -80,7 +80,7 @@ export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlo
             e.stopPropagation()
             onOpenEvidence?.()
           }}
-          className={`badge absolute -top-2 left-4 z-10 whitespace-nowrap rounded-full px-1.5 text-[9px] leading-4 hover:brightness-125 ${
+          className={`badge absolute -top-2 left-4 z-10 whitespace-nowrap rounded-full px-1.5 text-[9px] leading-4 hover:brightness-125 after:absolute after:content-[''] after:-inset-1.5 md:after:hidden ${
             supportInfo(node.source.support).cls
           }`}
         >
@@ -130,7 +130,7 @@ export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlo
                 e.stopPropagation()
                 onExpand?.()
               }}
-              className="btn h-auto whitespace-nowrap rounded-full border-ink-600 bg-ink-800 px-2 py-0.5 text-[10px] leading-4 text-mist-300 hover:bg-ink-700"
+              className="btn relative h-auto whitespace-nowrap rounded-full border-ink-600 bg-ink-800 px-2 py-0.5 text-[10px] leading-4 text-mist-300 hover:bg-ink-700 after:absolute after:content-[''] after:-inset-1.5 md:after:hidden"
             >
               ＋{hiddenPrereqCount} 前置
             </button>
@@ -143,7 +143,7 @@ export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlo
                 e.stopPropagation()
                 onFetchExpand?.()
               }}
-              className="btn h-auto whitespace-nowrap rounded-full border-accent-600 bg-ink-800 px-2 py-0.5 text-[10px] leading-4 text-accent-400 hover:bg-ink-700"
+              className="btn relative h-auto whitespace-nowrap rounded-full border-accent-600 bg-ink-800 px-2 py-0.5 text-[10px] leading-4 text-accent-400 hover:bg-ink-700 after:absolute after:content-[''] after:-inset-1.5 md:after:hidden"
             >
               {expanding ? '展开中…' : '＋ 展开前置'}
             </button>

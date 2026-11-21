@@ -551,7 +551,7 @@ export default function Canvas() {
                 type="button"
                 disabled={expandingId !== null}
                 onClick={() => handleRetryExpand('goal')}
-                className="btn btn-sm btn-danger"
+                className="btn btn-sm btn-danger h-10 md:h-7"
               >
                 重试
               </button>
@@ -565,7 +565,7 @@ export default function Canvas() {
                 type="button"
                 disabled={expandingId !== null}
                 onClick={() => handleSwitchCandidate(candidate, index)}
-                className="btn btn-sm btn-secondary"
+                className="btn btn-sm btn-secondary h-10 md:h-7"
               >
                 {candidate.title}
               </button>
@@ -574,7 +574,7 @@ export default function Canvas() {
               type="button"
               disabled={expandingId !== null}
               onClick={handleBackToPicker}
-              className="btn btn-sm btn-ghost ml-auto"
+              className="btn btn-sm btn-ghost ml-auto h-10 md:h-7"
             >
               返回目标选择
             </button>
@@ -593,14 +593,17 @@ export default function Canvas() {
             type="button"
             onClick={() => handleRetryExpand(expandError.nodeId)}
             disabled={expandingId !== null}
-            className="btn btn-sm btn-danger shrink-0"
+            className="btn btn-sm btn-danger h-10 shrink-0 md:h-7"
           >
             重试
           </button>
         </div>
       )}
-      <div className="flex min-h-0 flex-1 gap-4">
-        <div className="dark relative min-w-0 flex-1 overflow-hidden rounded-xl border border-ink-800 bg-ink-950">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 md:flex-row md:gap-4">
+        <div className="dark relative min-h-0 min-w-0 flex-1 overflow-hidden rounded-xl border border-ink-800 bg-ink-950">
+          <p className="pointer-events-none absolute left-3 top-3 z-10 text-[11px] text-mist-500 md:hidden">
+            双指缩放 · 拖动平移
+          </p>
           {allNodes.length === 0 ? (
             <div className="flex h-full items-center justify-center">
               <p className="text-sm text-mist-500">布局计算中…</p>
@@ -621,7 +624,7 @@ export default function Canvas() {
             >
               <Background gap={24} color="#1F2A3D" />
               <Controls />
-              <MiniMap pannable zoomable />
+              <MiniMap pannable zoomable className="hidden md:block" />
             </ReactFlow>
           )}
           {toast && (
