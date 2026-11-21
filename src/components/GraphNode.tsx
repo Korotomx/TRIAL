@@ -16,11 +16,20 @@ function confidenceDotClass(confidence: number): string {
 }
 
 export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlow>) {
-  const { node, hiddenPrereqCount = 0, onExpand, masteryState } = data
+  const {
+    node,
+    hiddenPrereqCount = 0,
+    onExpand,
+    masteryState,
+    canFetchExpand = false,
+    expanding = false,
+    onFetchExpand,
+  } = data
   const barColor = typeBarColors[node.type] ?? '#64748b'
   const isKnown = masteryState === 'known'
   const showExpand =
     hiddenPrereqCount > 0 && node.status === 'structured' && !isKnown
+  const showFetch = canFetchExpand && !isKnown
 
   return (
     <div
@@ -53,17 +62,34 @@ export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlo
         </div>
       </div>
       <Handle type="source" position={Position.Top} />
-      {showExpand && (
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation()
-            onExpand?.()
-          }}
-          className="absolute -bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full border border-slate-600 bg-slate-800 px-2 py-0.5 text-[10px] leading-4 text-slate-300 hover:bg-slate-700"
-        >
-          ＋{hiddenPrereqCount} 前置
-        </button>
+      {(showExpand || showFetch) && (
+        <div className="absolute -bottom-3 left-1/2 z-10 flex -translate-x-1/2 gap-1.5">
+          {showExpand && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation()
+                onExpand?.()
+              }}
+              className="whitespace-nowrap rounded-full border border-slate-600 bg-slate-800 px-2 py-0.5 text-[10px] leading-4 text-slate-300 hover:bg-slate-700"
+            >
+              ＋{hiddenPrereqCount} 前置
+            </button>
+          )}
+          {showFetch && (
+            <button
+              type="button"
+              disabled={expanding}
+              onClick={(e) => {
+                e.stopPropagation()
+                onFetchExpand?.()
+              }}
+              className="whitespace-nowrap rounded-full border border-sky-700 bg-slate-800 px-2 py-0.5 text-[10px] leading-4 text-sky-300 hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {expanding ? '展开中…' : '＋ 展开前置'}
+            </button>
+          )}
+        </div>
       )}
     </div>
   )

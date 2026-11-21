@@ -18,7 +18,7 @@ import {
   type DetailLevel,
   type MasteryState,
 } from '../graph/visibility'
-import type { GraphData, GraphNode } from '../types/graph'
+import type { GraphData, GraphEdge, GraphNode } from '../types/graph'
 import {
   apiErrorMessage,
   expandNode,
@@ -49,12 +49,23 @@ function buildGoalNode(candidate: TargetCandidate): GraphNode {
   }
 }
 
+function normalizeTitle(title: string): string {
+  return title.trim().toLowerCase().replace(/\s+/g, ' ')
+}
+
 export default function Canvas() {
   const [graph, setGraph] = useState<GraphData | null>(null)
+  const [graphMode, setGraphMode] = useState<'sample' | 'live'>('live')
   const [paperText, setPaperText] = useState(defaultPaperText)
-  const [candidate, setCandidate] = useState<TargetCandidate | null>(null)
-  const [expanding, setExpanding] = useState(false)
-  const [expandError, setExpandError] = useState<string | null>(null)
+  const [expandingId, setExpandingId] = useState<string | null>(null)
+  const [expandError, setExpandError] = useState<
+    { nodeId: string; message: string } | null
+  >(null)
+  const [emptyExpandIds, setEmptyExpandIds] = useState<Set<string>>(new Set())
+  const [toast, setToast] = useState<{ key: number; message: string } | null>(
+    null,
+  )
+  const inflightRef = useRef<string | null>(null)
 
   const [allNodes, setAllNodes] = useState<GraphNodeFlow[]>([])
   const [allEdges, setAllEdges] = useState<Edge[]>([])
@@ -114,31 +125,74 @@ export default function Canvas() {
     }
   }, [visibleIds, selectedNodeId])
 
-  const runExpand = async (
-    baseGraph: GraphData,
-    target: TargetCandidate,
-    text: string,
-  ) => {
-    setExpanding(true)
+  useEffect(() => {
+    if (!toast) return
+    const timer = setTimeout(() => setToast(null), 3000)
+    return () => clearTimeout(timer)
+  }, [toast])
+
+  const showToast = (message: string) =>
+    setToast({ key: Date.now(), message })
+
+  const handleExpandNode = async (id: string, baseGraph?: GraphData) => {
+    const g = baseGraph ?? graph
+    if (!g || graphMode !== 'live') return
+    if (inflightRef.current || expandingId) return
+    const parent = g.nodes.find((n) => n.id === id)
+    if (!parent || parent.childrenLoaded || parent.status !== 'structured') return
+
+    inflightRef.current = id
+    setExpandingId(id)
     setExpandError(null)
     try {
-      const goal = baseGraph.nodes[0]
       const res = await expandNode({
-        target: baseGraph.target,
+        target: g.target,
         node: {
-          id: goal.id,
-          title: goal.title,
-          oneLine: goal.oneLine,
-          whyNeeded: goal.whyNeeded,
-          type: goal.type,
-          status: goal.status,
+          id: parent.id,
+          title: parent.title,
+          oneLine: parent.oneLine,
+          whyNeeded: parent.whyNeeded,
+          type: parent.type,
+          status: parent.status,
         },
-        lens: target.lens,
+        lens: g.lens,
         maxChildren: 3,
-        paperText: text,
+        paperText,
       })
-      if (res.status === 'structured') {
-        const children: GraphNode[] = res.children.map((child) => ({
+
+      if (res.status !== 'structured' || res.children.length === 0) {
+        setGraph((prev) =>
+          prev
+            ? {
+                ...prev,
+                nodes: prev.nodes.map((n) =>
+                  n.id === id
+                    ? { ...n, status: res.status, childrenLoaded: true }
+                    : n,
+                ),
+              }
+            : prev,
+        )
+        if (res.status === 'structured') {
+          setEmptyExpandIds((prev) => new Set(prev).add(id))
+        }
+        showToast('这次没拆出前置')
+        return
+      }
+
+      const existingByTitle = new Map(
+        g.nodes.map((n) => [normalizeTitle(n.title), n.id]),
+      )
+      const idRemap = new Map<string, string>()
+      const newNodes: GraphNode[] = []
+      for (const child of res.children) {
+        const key = normalizeTitle(child.title)
+        const existingId = existingByTitle.get(key)
+        if (existingId) {
+          idRemap.set(child.id, existingId)
+          continue
+        }
+        const newNode: GraphNode = {
           id: child.id,
           type: child.type,
           title: child.title,
@@ -155,43 +209,56 @@ export default function Canvas() {
           confidence: child.confidence,
           mastery: 'unknown',
           childrenLoaded: false,
-        }))
-        setGraph((prev) =>
-          prev
-            ? {
-                ...prev,
-                nodes: [
-                  ...prev.nodes.map((n) =>
-                    n.id === 'goal' ? { ...n, childrenLoaded: true } : n,
-                  ),
-                  ...children,
-                ],
-                edges: [...prev.edges, ...res.edges],
-              }
-            : prev,
-        )
-        setMastery((prev) => ({
-          ...Object.fromEntries(children.map((n) => [n.id, 'unknown' as const])),
-          ...prev,
-        }))
-      } else {
-        setGraph((prev) =>
-          prev
-            ? {
-                ...prev,
-                nodes: prev.nodes.map((n) =>
-                  n.id === 'goal'
-                    ? { ...n, status: res.status, childrenLoaded: true }
-                    : n,
-                ),
-              }
-            : prev,
-        )
+        }
+        newNodes.push(newNode)
+        existingByTitle.set(key, newNode.id)
+        idRemap.set(child.id, newNode.id)
       }
+
+      const edgeKeys = new Set(
+        g.edges.map((e) => `${e.from}|${e.to}|${e.type}`),
+      )
+      const edgeIds = new Set(g.edges.map((e) => e.id))
+      const newEdges: GraphEdge[] = []
+      for (const edge of res.edges) {
+        const from = idRemap.get(edge.from) ?? edge.from
+        const key = `${from}|${edge.to}|${edge.type}`
+        if (edgeKeys.has(key)) continue
+        edgeKeys.add(key)
+        let edgeId = edge.id
+        for (let suffix = 2; edgeIds.has(edgeId); suffix += 1) {
+          edgeId = `${edge.id}-${suffix}`
+        }
+        edgeIds.add(edgeId)
+        newEdges.push({ ...edge, id: edgeId, from })
+      }
+
+      setGraph({
+        ...g,
+        nodes: [
+          ...g.nodes.map((n) =>
+            n.id === id
+              ? { ...n, status: res.status, childrenLoaded: true }
+              : n,
+          ),
+          ...newNodes,
+        ],
+        edges: [...g.edges, ...newEdges],
+      })
+      setMastery((prev) => ({
+        ...Object.fromEntries(newNodes.map((n) => [n.id, 'unknown' as const])),
+        ...prev,
+      }))
+      showToast(
+        newNodes.length > 0
+          ? `本次展开 +${newNodes.length} 前置`
+          : '这次没拆出前置',
+      )
     } catch (err) {
-      setExpandError(apiErrorMessage(err))
+      setExpandError({ nodeId: id, message: apiErrorMessage(err) })
     } finally {
-      setExpanding(false)
+      inflightRef.current = null
+      setExpandingId(null)
     }
   }
 
@@ -203,23 +270,25 @@ export default function Canvas() {
       target: target.title,
       lens: target.lens,
     }
+    setGraphMode('live')
     setGraph(nextGraph)
     setPaperText(text)
-    setCandidate(target)
     setMastery({ goal: 'unknown' })
     setHistory([])
     setSelectedNodeId(null)
     setManuallyExpanded(new Set())
     setDetailLevel('standard')
     setOnlyMainline(false)
-    void runExpand(nextGraph, target, text)
+    setExpandError(null)
+    setEmptyExpandIds(new Set())
+    setToast(null)
+    void handleExpandNode('goal', nextGraph)
   }
 
   const handleLoadSample = () => {
+    setGraphMode('sample')
     setGraph(sampleGraph)
     setPaperText(defaultPaperText)
-    setCandidate(null)
-    setExpandError(null)
     setMastery(
       Object.fromEntries(sampleGraph.nodes.map((n) => [n.id, n.mastery])),
     )
@@ -228,11 +297,9 @@ export default function Canvas() {
     setManuallyExpanded(new Set())
     setDetailLevel('standard')
     setOnlyMainline(false)
-  }
-
-  const handleRetryExpand = () => {
-    if (!graph || !candidate || expanding) return
-    void runExpand(graph, candidate, paperText)
+    setExpandError(null)
+    setEmptyExpandIds(new Set())
+    setToast(null)
   }
 
   if (!graph) {
@@ -243,6 +310,12 @@ export default function Canvas() {
       />
     )
   }
+
+  const canFetchExpandFor = (node: GraphNode) =>
+    graphMode === 'live' &&
+    node.status === 'structured' &&
+    !node.childrenLoaded &&
+    mastery[node.id] !== 'known'
 
   const selectedNode =
     graph.nodes.find((n) => n.id === selectedNodeId) ?? null
@@ -257,6 +330,9 @@ export default function Canvas() {
         onExpand: () =>
           setManuallyExpanded((prev) => new Set(prev).add(n.id)),
         masteryState: mastery[n.id],
+        canFetchExpand: canFetchExpandFor(n.data.node),
+        expanding: expandingId === n.id,
+        onFetchExpand: () => void handleExpandNode(n.id),
       },
     }))
   const displayEdges = allEdges.filter(
@@ -301,18 +377,18 @@ export default function Canvas() {
 
   return (
     <div className="flex h-full flex-col gap-3">
-      {expanding && (
+      {expandingId && (
         <div className="rounded-lg border border-slate-700 bg-slate-900/60 px-4 py-2 text-sm text-slate-300">
-          正在从目标倒推先修知识…
+          正在展开前置…
         </div>
       )}
       {expandError && (
         <div className="flex items-center justify-between gap-3 rounded-lg border border-red-900 bg-red-950/40 px-4 py-2 text-sm text-red-300">
-          <span>生成先修图失败：{expandError}</span>
+          <span>展开失败：{expandError.message}</span>
           <button
             type="button"
-            onClick={handleRetryExpand}
-            disabled={expanding}
+            onClick={() => void handleExpandNode(expandError.nodeId)}
+            disabled={expandingId !== null}
             className="shrink-0 rounded border border-red-800 px-3 py-1 text-xs text-red-200 hover:bg-red-900/40 disabled:cursor-not-allowed disabled:opacity-50"
           >
             重试
@@ -320,7 +396,7 @@ export default function Canvas() {
         </div>
       )}
       <div className="flex min-h-0 flex-1 gap-4">
-        <div className="dark min-w-0 flex-1 overflow-hidden rounded-xl border border-slate-800 bg-slate-950">
+        <div className="dark relative min-w-0 flex-1 overflow-hidden rounded-xl border border-slate-800 bg-slate-950">
           {allNodes.length === 0 ? (
             <div className="flex h-full items-center justify-center">
               <p className="text-sm text-slate-500">布局计算中…</p>
@@ -344,6 +420,14 @@ export default function Canvas() {
               <MiniMap pannable zoomable />
             </ReactFlow>
           )}
+          {toast && (
+            <div
+              key={toast.key}
+              className="fade-in pointer-events-none absolute bottom-3 left-3 z-20 rounded-lg border border-slate-700 bg-slate-900/90 px-3 py-1.5 text-xs text-slate-200"
+            >
+              {toast.message}
+            </div>
+          )}
         </div>
         <Inspector
           node={selectedNode}
@@ -351,6 +435,17 @@ export default function Canvas() {
           masteryState={selectedNode ? mastery[selectedNode.id] : 'unknown'}
           onToggleKnown={() => selectedNode && handleToggleKnown(selectedNode.id)}
           onMarkSkip={() => selectedNode && handleMarkSkip(selectedNode.id)}
+          canFetchExpand={selectedNode ? canFetchExpandFor(selectedNode) : false}
+          expanding={selectedNode !== null && expandingId === selectedNode.id}
+          expandError={
+            selectedNode && expandError?.nodeId === selectedNode.id
+              ? expandError.message
+              : null
+          }
+          emptyExpand={selectedNode ? emptyExpandIds.has(selectedNode.id) : false}
+          onFetchExpand={() =>
+            selectedNode && void handleExpandNode(selectedNode.id)
+          }
         />
       </div>
       <DetailBar

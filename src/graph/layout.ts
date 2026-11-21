@@ -9,6 +9,9 @@ export type GraphNodeFlow = Node<
     hiddenPrereqCount?: number
     onExpand?: () => void
     masteryState?: MasteryState
+    canFetchExpand?: boolean
+    expanding?: boolean
+    onFetchExpand?: () => void
   },
   'graphNode'
 >

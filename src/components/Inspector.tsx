@@ -35,6 +35,11 @@ interface InspectorProps {
   masteryState: MasteryState
   onToggleKnown: () => void
   onMarkSkip: () => void
+  canFetchExpand?: boolean
+  expanding?: boolean
+  expandError?: string | null
+  emptyExpand?: boolean
+  onFetchExpand?: () => void
 }
 
 export default function Inspector({
@@ -43,6 +48,11 @@ export default function Inspector({
   masteryState,
   onToggleKnown,
   onMarkSkip,
+  canFetchExpand = false,
+  expanding = false,
+  expandError = null,
+  emptyExpand = false,
+  onFetchExpand,
 }: InspectorProps) {
   if (!node) {
     return (
@@ -114,6 +124,35 @@ export default function Inspector({
             {node.stopReason}
           </p>
         </section>
+      )}
+
+      {canFetchExpand && (
+        <button
+          type="button"
+          disabled={expanding}
+          onClick={onFetchExpand}
+          className="mt-5 w-full rounded-lg border border-sky-700 bg-sky-950/40 px-3 py-1.5 text-sm text-sky-300 hover:bg-sky-900/40 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {expanding ? '展开中…' : '展开前置'}
+        </button>
+      )}
+
+      {expandError && (
+        <div className="mt-3 rounded-lg border border-red-900 bg-red-950/40 p-3">
+          <p className="text-sm leading-5 text-red-300">展开失败：{expandError}</p>
+          <button
+            type="button"
+            disabled={expanding}
+            onClick={onFetchExpand}
+            className="mt-2 rounded border border-red-800 px-3 py-1 text-xs text-red-200 hover:bg-red-900/40 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            重试
+          </button>
+        </div>
+      )}
+
+      {emptyExpand && (
+        <p className="mt-3 text-sm text-slate-400">这次没拆出前置</p>
       )}
 
       <div className="mt-5 flex gap-2 border-t border-slate-800 pt-4">
