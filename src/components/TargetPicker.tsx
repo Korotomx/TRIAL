@@ -4,6 +4,7 @@ import {
   extractTargets,
   type TargetCandidate,
   type TargetsResponse,
+  type TargetKind,
   type TargetType,
 } from '../lib/api'
 import { defaultPaperText } from '../lib/paperText'
@@ -28,6 +29,16 @@ const typeLabels: Record<TargetType, string> = {
   section: '章节',
 }
 
+const kindLabels: Record<TargetKind, string> = {
+  mechanism: '机制',
+  claim: '主张',
+  comparison: '对比',
+  definition: '定义',
+  fact: '事实',
+  phenomenon: '现象',
+  question: '问题',
+}
+
 const lensLabels: Record<Lens, string> = {
   argument: '论证视角',
   concept: '概念先修',
@@ -36,6 +47,8 @@ const lensLabels: Record<Lens, string> = {
   theme: '主题视角',
   critique: '批判视角',
 }
+
+const customLenses: Lens[] = ['concept', 'argument', 'method', 'critique']
 
 interface TargetPickerProps {
   onConfirm: (
@@ -84,6 +97,8 @@ export default function TargetPicker({
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<TargetsResponse | null>(null)
   const [selected, setSelected] = useState<number | null>(null)
+  const [customTitle, setCustomTitle] = useState('')
+  const [customLens, setCustomLens] = useState<Lens>('concept')
   const [resume, setResume] = useState<SnapshotMeta | null>(() =>
     latestSnapshot(),
   )
@@ -118,6 +133,26 @@ export default function TargetPicker({
       setLoading(false)
     }
   }
+
+  const handleCustomConfirm = () => {
+    const title = customTitle.trim()
+    if (!title) return
+    const custom: TargetCandidate = {
+      title,
+      gloss: title,
+      type: 'conclusion',
+      kind: 'claim',
+      decomposable: true,
+      decomposeReason: '用户自定义目标',
+      reason: '自定义目标',
+      confidence: 0.6,
+      lens: customLens,
+    }
+    const candidates = [...(result?.candidates ?? []), custom]
+    onConfirm(custom, text, candidates, candidates.length - 1)
+  }
+
+  const cleanedLength = text.replace(/\s+/g, '').length
 
   return (
     <div className="h-full overflow-y-auto">
@@ -176,6 +211,11 @@ export default function TargetPicker({
           <p className="mt-1 text-right text-xs text-mist-500">
             {text.length} / {MAX_PAPER_CHARS}
           </p>
+          {cleanedLength > 0 && cleanedLength < 800 && (
+            <p className="mt-1 text-xs text-mist-500">
+              材料较短，可能只能拆出 1–2 层；补充摘要、机制或过程段落会更稳。
+            </p>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
@@ -207,6 +247,12 @@ export default function TargetPicker({
             <h2 className="text-sm font-medium text-mist-300">
               选一个学习目标（{result.candidates.length} 个候选）
             </h2>
+            {result.recommended === -1 && (
+              <div className="rounded-lg border border-warning-400/40 bg-warning-400/10 p-3 text-sm leading-5 text-warning-400">
+                {result.note ??
+                  '材料目前更像事实陈述；补充机制/过程/因果段落，或自定义一个可拆的目标。'}
+              </div>
+            )}
             {result.candidates.map((candidate, i) => (
               <div
                 key={`${candidate.title}-${i}`}
@@ -225,7 +271,7 @@ export default function TargetPicker({
                     : 'hover:border-ink-600'
                 }`}
               >
-                {i === result.recommended && (
+                {i === result.recommended && candidate.decomposable && (
                   <span className="badge badge-warning absolute right-3 top-3">
                     推荐
                   </span>
@@ -239,6 +285,18 @@ export default function TargetPicker({
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   <span className="badge badge-neutral">
                     {typeLabels[candidate.type]}
+                  </span>
+                  <span className="badge badge-neutral">
+                    {kindLabels[candidate.kind]}
+                  </span>
+                  <span
+                    className={`badge ${
+                      candidate.decomposable
+                        ? 'badge-success'
+                        : 'badge-neutral'
+                    }`}
+                  >
+                    {candidate.decomposable ? '可拆' : '原子'}
                   </span>
                   <span className="badge badge-neutral">
                     {lensLabels[candidate.lens]}
@@ -273,6 +331,42 @@ export default function TargetPicker({
             </button>
           </div>
         )}
+
+        <details className="mt-2 rounded-lg border border-ink-700 bg-ink-900/50 px-3 py-2">
+          <summary className="cursor-pointer py-1 text-xs text-mist-500">
+            自定义目标
+          </summary>
+          <div className="mt-2 flex flex-col gap-2 md:flex-row md:items-center">
+            <input
+              value={customTitle}
+              onChange={(e) => setCustomTitle(e.target.value)}
+              maxLength={200}
+              aria-label="自定义目标"
+              placeholder="输入一句话目标，例如：海马体如何巩固新情景记忆"
+              className="field h-10 min-w-0 flex-1"
+            />
+            <select
+              value={customLens}
+              onChange={(e) => setCustomLens(e.target.value as Lens)}
+              aria-label="自定义目标视角"
+              className="field h-10 md:w-36"
+            >
+              {customLenses.map((lens) => (
+                <option key={lens} value={lens}>
+                  {lensLabels[lens]}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              disabled={customTitle.trim().length === 0}
+              onClick={handleCustomConfirm}
+              className="btn btn-secondary h-10 shrink-0 md:h-8"
+            >
+              用这个目标
+            </button>
+          </div>
+        </details>
 
         <details className="mt-2 rounded-lg border border-ink-700 bg-ink-900/50 px-3 py-2">
           <summary className="cursor-pointer py-1 text-xs text-mist-500">

@@ -26,7 +26,14 @@ function post(body) {
 }
 
 const candidate = (title, type, extra = {}) => ({
-  title, type, reason: '推荐理由', confidence: 0.9, ...extra,
+  title,
+  type,
+  kind: 'mechanism',
+  decomposable: true,
+  decomposeReason: '包含多步机制，可继续拆成先修目标',
+  reason: '推荐理由',
+  confidence: 0.9,
+  ...extra,
 })
 
 // 1. Four candidates: one illegal type, one duplicate title (of the dropped
@@ -48,7 +55,11 @@ assert.equal(data.candidates.length, 3)
 assert.deepEqual(data.candidates.map((c) => c.type), ['conclusion', 'method', 'section'])
 assert.deepEqual(data.candidates.map((c) => c.lens), ['concept', 'method', 'argument'])
 assert.equal(data.recommended, 0)
+assert.equal(data.note, undefined)
 assert.equal(data.candidates[0].gloss, '推荐理由')
+assert.equal(data.candidates[0].kind, 'mechanism')
+assert.equal(data.candidates[0].decomposable, true)
+assert.equal(data.candidates[0].decomposeReason, '包含多步机制，可继续拆成先修目标')
 
 // 1b. Normalized dedup keeps the first occurrence (case/whitespace variants).
 mockPayload = {
@@ -100,7 +111,8 @@ assert.equal(data.candidates[0].gloss, longReason.slice(0, 80))
 assert.equal(data.candidates[0].gloss.length, 80)
 assert.equal(data.candidates[1].gloss, longReason.slice(0, 80))
 
-// 2. Out-of-range or non-integer recommended falls back to 0; valid one kept.
+// 2. Out-of-range or non-integer recommended falls back to the first
+//    decomposable candidate; a valid decomposable index is kept.
 mockPayload = {
   candidates: [candidate('主结论', 'conclusion'), candidate('核心方法', 'method')],
   recommended: 9,
@@ -130,12 +142,69 @@ response = await post({ paperText })
 assert.equal(response.status, 400)
 assert.equal((await response.json()).error, 'invalid_json')
 
-// 5. Definitional recommended falls back to the first arguable conclusion;
-//    candidate order and types stay unchanged.
+// 5. Recommended fact is rejected; server picks the first decomposable
+//    mechanism and keeps candidate order/types unchanged.
 mockPayload = {
   candidates: [
-    candidate('Transformer 是一种仅基于注意力机制的架构', 'conclusion'),
-    candidate('self-attention 可以替代 recurrence 完成序列转换', 'conclusion'),
+    candidate('机制候选', 'conclusion', { kind: 'mechanism', decomposable: true }),
+    candidate('单一事实候选', 'conclusion', { kind: 'fact', decomposable: false }),
+    candidate('对比候选', 'method', { kind: 'comparison', decomposable: true }),
+  ],
+  recommended: 1,
+}
+response = await post({ paperText })
+data = await response.json()
+assert.equal(response.status, 200)
+assert.equal(data.recommended, 0)
+assert.deepEqual(data.candidates.map((c) => c.title), ['机制候选', '单一事实候选', '对比候选'])
+assert.equal(data.candidates[0].kind, 'mechanism')
+assert.equal(data.candidates[0].decomposable, true)
+
+// 5b. All candidates atomic -> recommended=-1 + the fixed note.
+mockPayload = {
+  candidates: [
+    candidate('事实一', 'conclusion', { kind: 'fact', decomposable: false }),
+    candidate('定义二', 'concept', { kind: 'definition', decomposable: true }),
+    candidate('现象三', 'conclusion', { kind: 'phenomenon', decomposable: false }),
+  ],
+  recommended: 0,
+}
+response = await post({ paperText })
+data = await response.json()
+assert.equal(data.recommended, -1)
+assert.equal(data.note, '材料目前更像事实陈述；补充机制/过程/因果段落，或自定义一个可拆的目标。')
+assert.equal(data.candidates[1].decomposable, false, 'definition is forced atomic')
+
+// 5c. Missing/invalid kind, decomposable, or decomposeReason drops the
+//     candidate; a long reason is clamped to 120.
+mockPayload = {
+  candidates: [
+    candidate('缺 kind', 'conclusion', { kind: undefined }),
+    candidate('非法 kind', 'conclusion', { kind: 'architecture' }),
+    candidate('缺 decomposable', 'conclusion', { decomposable: undefined }),
+    candidate('非法 decomposable', 'conclusion', { decomposable: 'yes' }),
+    candidate('缺理由', 'conclusion', { decomposeReason: '   ' }),
+    candidate('理由过长', 'method', { decomposeReason: '拆'.repeat(150) }),
+  ],
+  recommended: 0,
+}
+response = await post({ paperText })
+data = await response.json()
+assert.equal(data.candidates.length, 1)
+assert.equal(data.candidates[0].title, '理由过长')
+assert.equal(data.candidates[0].decomposeReason.length, 120)
+assert.equal(data.recommended, 0)
+
+// 5d. Recommended points at a definition that claims to be decomposable:
+//     kind=definition forces atomic, so the server moves to the claim.
+mockPayload = {
+  candidates: [
+    candidate('Transformer 是一种仅基于注意力机制的架构', 'conclusion', {
+      kind: 'definition', decomposable: true,
+    }),
+    candidate('self-attention 可以替代 recurrence 完成序列转换', 'conclusion', {
+      kind: 'claim', decomposable: true,
+    }),
   ],
   recommended: 0,
 }
@@ -148,6 +217,7 @@ assert.deepEqual(data.candidates.map((c) => c.title), [
   'self-attention 可以替代 recurrence 完成序列转换',
 ])
 assert.deepEqual(data.candidates.map((c) => c.type), ['conclusion', 'conclusion'])
+assert.deepEqual(data.candidates.map((c) => c.kind), ['definition', 'claim'])
 
 // Non-POST -> 405.
 response = await handler(new Request('https://example.qoder.zone/functions/v1/app/targets'))

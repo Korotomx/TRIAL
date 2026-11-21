@@ -22,6 +22,9 @@ const STATUSES = [
 ] as const
 const LENSES = ['argument', 'concept', 'method', 'chronology', 'theme', 'critique'] as const
 const TARGET_TYPES = ['conclusion', 'method', 'concept', 'section'] as const
+const TARGET_KINDS = ['mechanism', 'claim', 'comparison', 'definition', 'fact', 'phenomenon', 'question'] as const
+const ATOMIC_KINDS: ReadonlySet<string> = new Set(['definition', 'fact'])
+const NO_DECOMPOSABLE_NOTE = '材料目前更像事实陈述；补充机制/过程/因果段落，或自定义一个可拆的目标。'
 const LENS_BY_TARGET_TYPE: Record<(typeof TARGET_TYPES)[number], string> = {
   conclusion: 'concept', method: 'method', concept: 'concept', section: 'argument',
 }
@@ -698,9 +701,9 @@ function buildTargetsSystemPrompt(): string {
   return [
     '你是学习材料目标抽取器。从 user 消息里的 paperText（论文、博客、讲义、视频文字稿等）抽取最多 3 个候选学习目标。',
     '只输出一个 JSON 对象，不要输出任何其他文字、解释或 Markdown 代码块。',
-    '格式：{"candidates":[{"title":"...","gloss":"...","type":"conclusion","reason":"...","confidence":0.92}],"recommended":0}',
+    '格式：{"candidates":[{"title":"...","gloss":"...","type":"conclusion","kind":"claim","decomposable":true,"decomposeReason":"...","reason":"...","confidence":0.92}],"recommended":0}',
     '规则：',
-    '1. 按优先级排序：主结论/核心主张 → 关键方法/核心概念 → 某章节的具体主张；不足 3 个就返回实际数量，但至少 1 个。',
+    '1. 按可拆性排序：可拆的机制/过程 → 可拆的对比、论证或主张 → 原子事实/定义。不足 3 个就返回实际数量，但至少 1 个。',
     `2. type 只能是 ${TARGET_TYPES.join(' | ')}。`,
     '3. type=conclusion 的 title 必须是可被验证或反驳的主张，推荐句式：「A 可以/能够替代 B」「A 在 R 上优于 B」「去掉 B 后仍能做到 R」；不要把「X 是一种……架构/方法」这类定义句作为 conclusion。',
     '4. 若摘要同时出现「架构是什么」和「它替代了什么/带来了什么能力」，优先后者。',
@@ -710,8 +713,12 @@ function buildTargetsSystemPrompt(): string {
     '6. title 可以保留关键术语，但 gloss 必须用日常中文解释这个目标，不引入新的未解释术语；如果 title 里的术语会挡住理解，先用一句人话说明它是什么。gloss 不超过 80 字。',
     '   正例：title「self-attention 可以替代 recurrence 完成序列转换」gloss「让模型一次看到整句，而不是像 RNN 那样一个词一个词往后传」',
     '7. 候选之间不要重复同一主张。',
-    '8. recommended 是主结论候选在 candidates 中的下标（从 0 开始）。',
-    '9. 只能依据 paperText 抽取，不要编造材料没有的主张。',
+    `8. kind 只能是 ${TARGET_KINDS.join(' | ')}，表示目标本身是什么形态。`,
+    '9. decomposable 表示该目标能否继续拆成先修子目标。机制、过程、对比、论证通常 true；单一事实、定义、现象描述通常 false；kind=definition 或 fact 必须为 false。',
+    '10. decomposeReason 用一句话说明为什么可拆或不可拆，不超过 120 字。',
+    '11. 推荐目标必须是 decomposable=true 的机制、过程、对比或论证；不要把单一事实、定义、现象描述推荐为 target。原子事实/定义仍可作为候选返回，但必须 decomposable=false。',
+    '12. recommended 必须指向 decomposable=true 的候选。如果全部候选都不可拆，recommended=-1，并返回 note：「材料目前更像事实陈述；补充机制/过程/因果段落，或自定义一个可拆的目标。」',
+    '13. 只能依据 paperText 抽取，不要编造材料没有的主张。',
   ].join('\n')
 }
 
@@ -719,9 +726,18 @@ interface TargetCandidate {
   title: string
   gloss: string
   type: string
+  kind: (typeof TARGET_KINDS)[number]
+  decomposable: boolean
+  decomposeReason: string
   reason: string
   confidence: number
   lens: string
+}
+
+interface TargetsOutput {
+  candidates: TargetCandidate[]
+  recommended: number
+  note?: string
 }
 
 const CLAIM_KEYWORDS = /替代|优于|可以|能够|无需|不再/
@@ -734,7 +750,7 @@ function isDefinitionalTitle(title: string): boolean {
   return DEFINITIONAL_ZH.test(title) || DEFINITIONAL_EN.test(title)
 }
 
-function validateTargetsOutput(raw: unknown): { candidates: TargetCandidate[]; recommended: number } | null {
+function validateTargetsOutput(raw: unknown): TargetsOutput | null {
   if (typeof raw !== 'object' || raw === null) return null
   const o = raw as Record<string, unknown>
   if (!Array.isArray(o.candidates)) return null
@@ -748,6 +764,9 @@ function validateTargetsOutput(raw: unknown): { candidates: TargetCandidate[]; r
     if (
       !isNonEmptyString(c.title) || c.title.length > 200 ||
       !includes(TARGET_TYPES, c.type) ||
+      !includes(TARGET_KINDS, c.kind) ||
+      typeof c.decomposable !== 'boolean' ||
+      !isNonEmptyString(c.decomposeReason) ||
       !isNonEmptyString(c.reason) || c.reason.length > 300 ||
       !isConfidence(c.confidence)
     ) continue
@@ -757,22 +776,34 @@ function validateTargetsOutput(raw: unknown): { candidates: TargetCandidate[]; r
     const gloss = isNonEmptyString(c.gloss)
       ? c.gloss.slice(0, 120)
       : c.reason.slice(0, 80)
+    const decomposable = ATOMIC_KINDS.has(c.kind) ? false : c.decomposable
     candidates.push({
-      title: c.title, gloss, type: c.type, reason: c.reason,
-      confidence: c.confidence, lens: LENS_BY_TARGET_TYPE[c.type],
+      title: c.title, gloss, type: c.type, kind: c.kind,
+      decomposable, decomposeReason: c.decomposeReason.slice(0, 120),
+      reason: c.reason, confidence: c.confidence,
+      lens: LENS_BY_TARGET_TYPE[c.type],
     })
   }
   if (candidates.length === 0) return null
 
-  let recommended = typeof o.recommended === 'number' && Number.isInteger(o.recommended) &&
+  const requested = typeof o.recommended === 'number' && Number.isInteger(o.recommended) &&
     o.recommended >= 0 && o.recommended < candidates.length
     ? o.recommended
-    : 0
-  const rec = candidates[recommended]
-  if (rec.type === 'conclusion' && isDefinitionalTitle(rec.title)) {
-    const alt = candidates.findIndex((c, i) =>
-      i !== recommended && c.type === 'conclusion' && !isDefinitionalTitle(c.title))
-    if (alt >= 0) recommended = alt
+    : -1
+  let recommended = requested >= 0 && candidates[requested].decomposable
+    ? requested
+    : candidates.findIndex((c) => c.decomposable)
+
+  if (recommended >= 0) {
+    const rec = candidates[recommended]
+    if (rec.type === 'conclusion' && isDefinitionalTitle(rec.title)) {
+      const alt = candidates.findIndex((c, i) =>
+        i !== recommended && c.decomposable && c.type === 'conclusion' && !isDefinitionalTitle(c.title))
+      if (alt >= 0) recommended = alt
+    }
+  }
+  if (recommended < 0) {
+    return { candidates, recommended: -1, note: NO_DECOMPOSABLE_NOTE }
   }
   return { candidates, recommended }
 }

@@ -8,10 +8,22 @@ import type {
 
 export type TargetType = 'conclusion' | 'method' | 'concept' | 'section'
 
+export type TargetKind =
+  | 'mechanism'
+  | 'claim'
+  | 'comparison'
+  | 'definition'
+  | 'fact'
+  | 'phenomenon'
+  | 'question'
+
 export interface TargetCandidate {
   title: string
   gloss: string
   type: TargetType
+  kind: TargetKind
+  decomposable: boolean
+  decomposeReason: string
   reason: string
   confidence: number
   lens: Lens
@@ -21,6 +33,7 @@ export interface TargetsResponse {
   ok: true
   candidates: TargetCandidate[]
   recommended: number
+  note?: string
 }
 
 export interface ExpandInput {

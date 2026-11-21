@@ -943,6 +943,17 @@ export default function Canvas() {
   const otherCandidates = targetCandidates
     .map((candidate, index) => ({ candidate, index }))
     .filter(({ index }) => index !== selectedCandidateIndex)
+  const isAtomicGoalDeadEnd =
+    goalDeadEnd && goalNode !== null && goalNode.status.startsWith('atomic_')
+  const orderedOtherCandidates = isAtomicGoalDeadEnd
+    ? [...otherCandidates].sort(
+        (a, b) =>
+          Number(b.candidate.decomposable) - Number(a.candidate.decomposable),
+      )
+    : otherCandidates
+  const hasDecomposableOther = otherCandidates.some(
+    ({ candidate }) => candidate.decomposable,
+  )
 
   return (
     <div className="flex h-full flex-col gap-3">
@@ -971,6 +982,11 @@ export default function Canvas() {
           {goalExpandFailed && recoveryReason && (
             <p className="mt-1 text-xs text-mist-500">{recoveryReason}</p>
           )}
+          {isAtomicGoalDeadEnd && !hasDecomposableOther && (
+            <p className="mt-2 text-xs leading-5 text-mist-300">
+              换一份材料或自定义目标。
+            </p>
+          )}
           <div className="mt-2 flex flex-wrap items-center gap-2">
             {goalExpandFailed && (
               <button
@@ -982,10 +998,10 @@ export default function Canvas() {
                 重试
               </button>
             )}
-            {otherCandidates.length > 0 && (
+            {orderedOtherCandidates.length > 0 && (
               <span className="text-xs text-mist-500">换个目标：</span>
             )}
-            {otherCandidates.map(({ candidate, index }) => (
+            {orderedOtherCandidates.map(({ candidate, index }) => (
               <button
                 key={`${candidate.title}-${index}`}
                 type="button"
@@ -996,11 +1012,23 @@ export default function Canvas() {
                 {candidate.title}
               </button>
             ))}
+            {isAtomicGoalDeadEnd && !hasDecomposableOther && (
+              <button
+                type="button"
+                disabled={expandingId !== null}
+                onClick={handleBackToPicker}
+                className="btn btn-sm btn-secondary ml-auto h-10 md:h-7"
+              >
+                自定义目标
+              </button>
+            )}
             <button
               type="button"
               disabled={expandingId !== null}
               onClick={handleBackToPicker}
-              className="btn btn-sm btn-ghost ml-auto h-10 md:h-7"
+              className={`btn btn-sm btn-ghost h-10 md:h-7 ${
+                isAtomicGoalDeadEnd && !hasDecomposableOther ? '' : 'ml-auto'
+              }`}
             >
               返回目标选择
             </button>
