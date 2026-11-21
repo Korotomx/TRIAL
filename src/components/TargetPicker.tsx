@@ -90,7 +90,7 @@ export default function TargetPicker({ onConfirm, onLoadSample }: TargetPickerPr
             先修 Prereq
           </h1>
           <p className="mt-2 text-sm leading-6 text-mist-500">
-            粘贴论文文本，选择一个学习目标，Prereq 会从目标倒推出「先学什么」的先修知识图谱。
+            粘贴材料文本（论文、博客、讲义、视频文字稿都可以），选择一个学习目标，Prereq 会从目标倒推出「先学什么」的先修知识图谱。
           </p>
         </div>
 
@@ -100,8 +100,8 @@ export default function TargetPicker({ onConfirm, onLoadSample }: TargetPickerPr
             onChange={(e) => setText(e.target.value)}
             maxLength={MAX_PAPER_CHARS}
             rows={10}
-            aria-label="论文文本"
-            placeholder="粘贴论文全文或关键章节…"
+            aria-label="材料文本"
+            placeholder="粘贴论文、博客、讲义或视频文字稿…"
             className="field h-40 resize-y leading-6 md:h-auto"
           />
           <p className="mt-1 text-right text-xs text-mist-500">

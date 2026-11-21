@@ -54,16 +54,24 @@ export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlo
     expanding = false,
     onFetchExpand,
     onOpenEvidence,
+    canExplainExternal = false,
+    onExplainExternal,
   } = data
   const barColor = typeBarColors[node.type] ?? '#7c8ba1'
   const isKnown = masteryState === 'known'
   const showExpand =
     hiddenPrereqCount > 0 && node.status === 'structured' && !isKnown
   const showFetch = canFetchExpand && !isKnown
+  const showExplain = canExplainExternal && !isKnown
+  const externalRefCount = node.externalSources?.length ?? 0
 
   return (
     <div
-      className={`fade-in relative flex h-24 w-[220px] flex-col rounded-lg border ${cardBorderClass(node.status)} ${
+      className={`fade-in relative flex h-24 w-[220px] flex-col rounded-lg border ${
+        node.external
+          ? 'border-dashed border-info-400/60'
+          : cardBorderClass(node.status)
+      } ${
         node.status === 'unknown' ? 'bg-ink-900' : 'bg-ink-850'
       } shadow-lg ${selected ? 'ring-2 ring-accent-400' : ''} ${
         isKnown ? 'opacity-60' : ''
@@ -87,6 +95,11 @@ export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlo
         >
           证据
         </button>
+      )}
+      {node.external && (
+        <span className="badge absolute -top-2 right-4 z-10 whitespace-nowrap rounded-full bg-info-400/15 px-1.5 text-[9px] leading-4 text-info-400">
+          外部知识
+        </span>
       )}
       {node.status !== 'structured' && (
         <span
@@ -113,16 +126,22 @@ export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlo
         </p>
         <div className="mt-auto flex items-center justify-between">
           <span className="text-[10px] text-mist-500">
-            {node.source?.section ?? ''}
+            {node.external
+              ? externalRefCount > 0
+                ? `参考 ${externalRefCount}`
+                : ''
+              : (node.source?.section ?? '')}
           </span>
           <span
             className={`h-2 w-2 rounded-full ${confidenceDotClass(node.confidence)}`}
-            title={`模型自评 ${Math.round(node.confidence * 100)}% · ${evidenceLabel(node.source)}`}
+            title={`模型自评 ${Math.round(node.confidence * 100)}% · ${
+              node.external ? '外部知识（未核验）' : evidenceLabel(node.source)
+            }`}
           />
         </div>
       </div>
       <Handle type="source" position={Position.Top} />
-      {(showExpand || showFetch) && (
+      {(showExpand || showFetch || showExplain) && (
         <div className="absolute -bottom-3 left-1/2 z-10 flex gap-1.5 [transform:translateX(-50%)]">
           {showExpand && (
             <button
@@ -147,6 +166,19 @@ export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlo
               className="btn relative h-auto whitespace-nowrap rounded-full border-accent-600 bg-ink-800 px-2 py-0.5 text-[10px] leading-4 text-accent-400 hover:bg-ink-700 after:absolute after:content-[''] after:-inset-1.5 md:after:hidden"
             >
               {expanding ? '展开中…' : '＋ 展开前置'}
+            </button>
+          )}
+          {showExplain && (
+            <button
+              type="button"
+              disabled={expanding}
+              onClick={(e) => {
+                e.stopPropagation()
+                onExplainExternal?.()
+              }}
+              className="btn relative h-auto whitespace-nowrap rounded-full border-info-400/60 bg-ink-800 px-2 py-0.5 text-[10px] leading-4 text-info-400 hover:bg-ink-700 after:absolute after:content-[''] after:-inset-1.5 md:after:hidden"
+            >
+              {expanding ? '展开中…' : '还不懂，补外部解释'}
             </button>
           )}
         </div>

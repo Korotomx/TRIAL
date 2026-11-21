@@ -18,6 +18,8 @@ function today(): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
 }
 
+const trustLabels = { high: '高', medium: '中', low: '低' } as const
+
 function mermaidLabel(title: string): string {
   const short = title.length > 18 ? `${title.slice(0, 18)}…` : title
   return short.replace(/"/g, "'").replace(/\[/g, '［').replace(/\]/g, '］')
@@ -83,14 +85,26 @@ export function buildLearningPlanMarkdown(
     lines.push(`${i + 1}. **${n.title}**${effort}`)
     lines.push(`   - 一句话：${n.oneLine}`)
     lines.push(`   - 为什么需要：${n.whyNeeded}`)
-    if (n.source) {
+    if (n.external) {
+      lines.push(`   - 外部知识（非原文）：${n.sourceNote ?? ''}`)
+      for (const ref of n.externalSources ?? []) {
+        lines.push(
+          `   - 参考：${ref.title} — ${ref.url}（可信度：${trustLabels[ref.trust]}）`,
+        )
+      }
       lines.push(
-        `   - 原文：${n.source.section ?? n.source.docId} — "${n.source.quote}"`,
+        `   - 模型自评 ${(n.confidence * 100).toFixed(0)}%（外部知识，未通过原文核验）`,
       )
-    }
-    lines.push(`   - ${confidenceLine(n.confidence, n.source)}`)
-    if (n.source?.supportReason) {
-      lines.push(`   - 理由：${n.source.supportReason}`)
+    } else {
+      if (n.source) {
+        lines.push(
+          `   - 原文：${n.source.section ?? n.source.docId} — "${n.source.quote}"`,
+        )
+      }
+      lines.push(`   - ${confidenceLine(n.confidence, n.source)}`)
+      if (n.source?.supportReason) {
+        lines.push(`   - 理由：${n.source.supportReason}`)
+      }
     }
   })
   lines.push('')

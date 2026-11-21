@@ -5,6 +5,8 @@ interface DetailBarProps {
   onDetailLevelChange: (level: DetailLevel) => void
   onlyMainline: boolean
   onOnlyMainlineChange: (value: boolean) => void
+  strictSource: boolean
+  onStrictSourceChange: (value: boolean) => void
   knownCount: number
   skipCount: number
   visibleCount: number
@@ -26,6 +28,8 @@ export default function DetailBar({
   onDetailLevelChange,
   onlyMainline,
   onOnlyMainlineChange,
+  strictSource,
+  onStrictSourceChange,
   knownCount,
   skipCount,
   visibleCount,
@@ -61,6 +65,18 @@ export default function DetailBar({
           className="h-4 w-4 accent-accent-500"
         />
         只看主线
+      </label>
+      <label
+        className="flex h-10 cursor-pointer items-center gap-2 px-1 text-sm text-mist-300 md:h-auto md:px-0"
+        title="打开后不再补外部知识，已有外部节点保留"
+      >
+        <input
+          type="checkbox"
+          checked={strictSource}
+          onChange={(e) => onStrictSourceChange(e.target.checked)}
+          className="h-4 w-4 accent-accent-500"
+        />
+        {strictSource ? '仅原文（不补外部知识）' : '仅原文'}
       </label>
       <div className="flex w-full flex-wrap items-center gap-2 md:contents">
         <button

@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import type { GraphNode, NodeType, SourceSpan } from '../types/graph'
+import ExternalRefs from './ExternalRefs'
 
 const typeLabels: Record<NodeType, string> = {
   goal: '目标',
@@ -64,9 +65,9 @@ export default function EvidenceDrawer({ node, onClose }: EvidenceDrawerProps) {
     return () => window.removeEventListener('keydown', onKey)
   }, [node, onClose])
 
-  if (!node || !node.source) return null
+  if (!node || (!node.source && !node.external)) return null
   const source = node.source
-  const info = supportInfo(source.support)
+  const info = source ? supportInfo(source.support) : null
 
   return (
     <div className="absolute inset-0 z-30 max-md:fixed max-md:z-[60]" onClick={onClose}>
@@ -80,6 +81,9 @@ export default function EvidenceDrawer({ node, onClose }: EvidenceDrawerProps) {
             <span className="badge badge-neutral">
               {typeLabels[node.type]}
             </span>
+            {node.external && (
+              <span className="badge badge-neutral">外部</span>
+            )}
             <span className="text-[11px] text-mist-500">证据抽屉</span>
           </div>
           <button
@@ -101,37 +105,69 @@ export default function EvidenceDrawer({ node, onClose }: EvidenceDrawerProps) {
           <p className="mt-1 break-words text-sm leading-5 text-mist-300">{node.oneLine}</p>
         </section>
 
-        <section className="mt-4">
-          <h3 className="text-xs font-medium text-mist-500">
-            原文引文 · {source.section ?? source.docId}
-          </h3>
-          <blockquote className="mt-1 select-text whitespace-pre-wrap break-words border-l-2 border-ink-600 bg-ink-800/50 pl-3 pr-2 py-2 font-mono text-xs leading-5 text-mist-100">
-            {source.quote}
-          </blockquote>
-        </section>
+        {node.external && (
+          <>
+            <section className="mt-4">
+              <h3 className="text-xs font-medium text-info-400">
+                外部知识说明（非原文）
+              </h3>
+              <p className="mt-1 break-words text-sm leading-5 text-mist-300">
+                {node.sourceNote}
+              </p>
+            </section>
 
-        <section className="mt-4">
-          <h3 className="text-xs font-medium text-mist-500">核验结论</h3>
-          <span className={`badge mt-1 ${info.cls}`}>
-            {info.label}
-          </span>
-        </section>
+            <section className="mt-4">
+              <h3 className="text-xs font-medium text-mist-500">参考来源</h3>
+              <p className="mt-1 text-xs leading-5 text-mist-500">
+                这是模型常识，未通过原文核验，建议自行核对
+              </p>
+              <div className="mt-2">
+                <ExternalRefs sources={node.externalSources ?? []} />
+              </div>
+              {(node.externalSources?.length ?? 0) === 0 && (
+                <p className="mt-1 text-xs leading-5 text-mist-500">
+                  这次没有给出可验证的参考链接
+                </p>
+              )}
+            </section>
+          </>
+        )}
 
-        <section className="mt-4">
-          <h3 className="text-xs font-medium text-mist-500">理由</h3>
-          <p className="mt-1 break-words text-sm leading-5 text-mist-300">
-            {source.supportReason || info.defaultReason}
-          </p>
-        </section>
+        {source && (
+          <>
+            <section className="mt-4">
+              <h3 className="text-xs font-medium text-mist-500">
+                原文引文 · {source.section ?? source.docId}
+              </h3>
+              <blockquote className="mt-1 select-text whitespace-pre-wrap break-words border-l-2 border-ink-600 bg-ink-800/50 pl-3 pr-2 py-2 font-mono text-xs leading-5 text-mist-100">
+                {source.quote}
+              </blockquote>
+            </section>
+
+            <section className="mt-4">
+              <h3 className="text-xs font-medium text-mist-500">核验结论</h3>
+              <span className={`badge mt-1 ${info?.cls}`}>
+                {info?.label}
+              </span>
+            </section>
+
+            <section className="mt-4">
+              <h3 className="text-xs font-medium text-mist-500">理由</h3>
+              <p className="mt-1 break-words text-sm leading-5 text-mist-300">
+                {source.supportReason || info?.defaultReason}
+              </p>
+            </section>
+          </>
+        )}
 
         <section className="mt-4 flex items-center gap-3 text-xs text-mist-500">
           <span>置信度 {(node.confidence * 100).toFixed(0)}%</span>
           <span
             className={
-              source.verified ? 'text-success-400' : 'text-mist-500'
+              source?.verified ? 'text-success-400' : 'text-mist-500'
             }
           >
-            {source.verified ? '已核验' : '未核验'}
+            {node.external ? '未核验' : source?.verified ? '已核验' : '未核验'}
           </span>
         </section>
       </aside>

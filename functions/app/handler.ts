@@ -31,6 +31,18 @@ const MAX_PAPER_CHARS = 40_000
 const MAX_FIELD_CHARS = 1_000
 const UPSTREAM_TIMEOUT_MS = 60_000
 
+const EXTERNAL_KINDS = ['paper', 'blog', 'textbook', 'docs'] as const
+const EXTERNAL_TRUSTS = ['high', 'medium', 'low'] as const
+const MAX_EXTERNAL_CHILDREN = 3
+const MAX_EXTERNAL_TOTAL = 12
+const MAX_EXTERNAL_DEPTH = 2
+const MAX_EXTERNAL_REFS = 3
+const LINK_TIMEOUT_MS = 3_000
+
+const DEAD_END_EXTERNAL_STATUSES: ReadonlySet<string> = new Set([
+  'atomic_definition', 'atomic_fact', 'atomic_skill', 'unknown', 'insufficient_source',
+])
+
 function isNonEmptyString(v: unknown): v is string {
   return typeof v === 'string' && v.trim().length > 0
 }
@@ -49,6 +61,9 @@ interface ExpandInput {
   lens: string
   maxChildren: number
   paperText: string
+  allowExternal: boolean
+  externalUsed: number
+  externalDepth: number
 }
 
 function withinLimit(v: unknown, max: number): v is string {
@@ -78,6 +93,21 @@ function parseExpandInput(raw: unknown): ExpandInput | null {
     if (typeof o.maxChildren !== 'number' || !Number.isInteger(o.maxChildren) || o.maxChildren < 1 || o.maxChildren > 5) return null
     maxChildren = o.maxChildren
   }
+  let allowExternal = true
+  if (o.allowExternal !== undefined) {
+    if (typeof o.allowExternal !== 'boolean') return null
+    allowExternal = o.allowExternal
+  }
+  let externalUsed = 0
+  if (o.externalUsed !== undefined) {
+    if (typeof o.externalUsed !== 'number' || !Number.isInteger(o.externalUsed) || o.externalUsed < 0 || o.externalUsed > 10_000) return null
+    externalUsed = o.externalUsed
+  }
+  let externalDepth = 0
+  if (o.externalDepth !== undefined) {
+    if (typeof o.externalDepth !== 'number' || !Number.isInteger(o.externalDepth) || o.externalDepth < 0 || o.externalDepth > 100) return null
+    externalDepth = o.externalDepth
+  }
   return {
     target: o.target,
     node: {
@@ -87,15 +117,19 @@ function parseExpandInput(raw: unknown): ExpandInput | null {
     lens: o.lens,
     maxChildren,
     paperText: o.paperText,
+    allowExternal,
+    externalUsed,
+    externalDepth,
   }
 }
 
-function buildSystemPrompt(maxChildren: number): string {
-  return [
+function buildSystemPrompt(maxChildren: number, allowExternal: boolean): string {
+  const rules = [
     '你是先修知识图谱的分解器。只输出一个 JSON 对象，不要输出任何其他文字、解释或 Markdown 代码块。',
     '输出格式：{"status":"...","children":[...],"edges":[...],"stopReason":"...","lenses":[...],"questions":[...]}',
     `status 取值：${STATUSES.join(' | ')}`,
     'children 每项：{"title":"...","type":"concept","oneLine":"...","whyNeeded":"...","source":{"section":"...","quote":"..."},"confidence":0.8}',
+    'external 子节点格式：{"external":true,"source":null,"title":"...","type":"concept","oneLine":"...","whyNeeded":"...","sourceNote":"线性代数：矩阵的秩","externalSources":[{"title":"...","url":"https://...","kind":"paper","trust":"high","trustReason":"..."}],"confidence":0.6}',
     'edges 每项：{"from":"child-1","to":"父节点id","type":"requires","warrant":"...","confidence":0.8,"required":true}',
     '规则：',
     '1. 只能依据 user 消息里的 paperText 分解。source.quote 必须从 paperText 中逐字连续摘录（不改写、不拼接、不翻译），section 是它所在章节；quote 还必须直接支持该节点的 oneLine。找不到可逐字引用的依据时返回 unknown 或不输出该节点，绝不编造引文。',
@@ -111,7 +145,17 @@ function buildSystemPrompt(maxChildren: number): string {
     '11. confidence 为 0 到 1 的小数；oneLine/whyNeeded/warrant 用中文，quote 保留论文原文语言。',
     '12. whyNeeded 必须回答「这个前置在整条推导里承担什么、为什么非它不可」，不能只写「需要先学 X」。',
     '13. 对常被当成任意设计选择的定义/函数（如 sigmoid、softmax），oneLine/whyNeeded 要写出约束它的条件（归一化、最小假设等），不要只给定义。',
-  ].join('\n')
+    '14. 原文 child 必须带 source.quote。只有原文找不到可逐字引用、但节点确实必要时，才补 external 节点（source 为 null）；external 不参与原文核验。',
+    '15. external.sourceNote 必填，写领域/概念，不写页码/DOI/作者，不超过 200 字；externalSources 0-3 条，每条 title 非空且不超过 200 字、url 必须是 http/https 且不超过 500、kind 取 paper/blog/textbook/docs、trust 取 high/medium/low、trustReason 非空且不超过 200 字。',
+    '16. 外部参考中外并重、按主题选；优先权威来源，避开内容农场。',
+    '17. 绝不编造引文、章节号、DOI、URL、作者；没有可靠链接就留空 externalSources。',
+    '18. 外部节点只补关键路径上的必要项，单次最多 3 个。',
+    '19. 父节点 status 是 atomic_* / unknown / insufficient_source 时，可以返回 1 个 external 解释/例子子节点，用来回答「我还是不懂」；不要伪装成可继续分解。',
+  ]
+  if (!allowExternal) {
+    rules.push('20. 本次禁止输出 external 子节点（allowExternal=false），任何 external 都会被丢弃。')
+  }
+  return rules.join('\n')
 }
 
 interface RawChild {
@@ -122,6 +166,43 @@ interface RawChild {
   source: { section: string; quote: string }
   confidence: number
 }
+
+interface ExternalSourceInput {
+  title: string
+  url: string
+  kind: string
+  trust: string
+  trustReason: string
+  reachable?: boolean
+  status?: number
+  checkedAt?: string
+}
+
+interface ValidatedChildBase {
+  id: string
+  modelIndex: number
+  title: string
+  type: string
+  oneLine: string
+  whyNeeded: string
+  confidence: number
+}
+
+interface ValidatedOriginal extends ValidatedChildBase {
+  external?: false
+  source: { section: string; quote: string }
+}
+
+interface ValidatedExternal extends ValidatedChildBase {
+  external: true
+  source: null
+  sourceNote: string
+  externalSources: ExternalSourceInput[]
+  verified: false
+  support: 'unchecked'
+}
+
+type ValidatedChild = ValidatedOriginal | ValidatedExternal
 
 function validateChild(raw: unknown): RawChild | null {
   if (typeof raw !== 'object' || raw === null) return null
@@ -141,13 +222,165 @@ function validateChild(raw: unknown): RawChild | null {
   }
 }
 
+function isPublicHttpUrl(raw: unknown): raw is string {
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > 500) return false
+  let url: URL
+  try {
+    url = new URL(raw)
+  } catch {
+    return false
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return false
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '')
+  if (host === 'localhost' || host.endsWith('.localhost')) return false
+  if (host === '::1' || host === '0.0.0.0') return false
+  if (/^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host)) return false
+  if (/^172\.(1[6-9]|2\d|3[01])\./.test(host)) return false
+  if (/^(fc|fd|fe80)/.test(host)) return false
+  return true
+}
+
+function validateExternalRef(raw: unknown): ExternalSourceInput | null {
+  if (typeof raw !== 'object' || raw === null) return null
+  const r = raw as Record<string, unknown>
+  if (!isNonEmptyString(r.title) || !isPublicHttpUrl(r.url)) return null
+  if (!includes(EXTERNAL_KINDS, r.kind) || !includes(EXTERNAL_TRUSTS, r.trust)) return null
+  if (!isNonEmptyString(r.trustReason)) return null
+  return {
+    title: r.title.slice(0, 200),
+    url: r.url,
+    kind: r.kind,
+    trust: r.trust,
+    trustReason: r.trustReason.slice(0, 200),
+  }
+}
+
+function validateExternalChild(
+  raw: unknown,
+): { child: Omit<ValidatedExternal, 'id' | 'modelIndex'>; badRefs: number } | null {
+  if (typeof raw !== 'object' || raw === null) return null
+  const c = raw as Record<string, unknown>
+  if (
+    c.external !== true ||
+    !isNonEmptyString(c.title) || !includes(NODE_TYPES, c.type) || c.type === 'goal' ||
+    !isNonEmptyString(c.oneLine) || !isNonEmptyString(c.whyNeeded) ||
+    !isConfidence(c.confidence) || !isNonEmptyString(c.sourceNote)
+  ) return null
+  const refs = Array.isArray(c.externalSources) ? c.externalSources : []
+  const externalSources: ExternalSourceInput[] = []
+  let badRefs = 0
+  for (const ref of refs) {
+    if (externalSources.length >= MAX_EXTERNAL_REFS) {
+      badRefs += 1
+      continue
+    }
+    const valid = validateExternalRef(ref)
+    if (valid) externalSources.push(valid)
+    else badRefs += 1
+  }
+  return {
+    child: {
+      external: true,
+      source: null,
+      title: c.title, type: c.type, oneLine: c.oneLine, whyNeeded: c.whyNeeded,
+      confidence: c.confidence,
+      sourceNote: c.sourceNote.slice(0, 200),
+      externalSources,
+      verified: false,
+      support: 'unchecked',
+    },
+    badRefs,
+  }
+}
+
 interface ValidatedOutput {
   status: string
-  children: (RawChild & { id: string })[]
+  children: ValidatedChild[]
   edges: { id: string; from: string; to: string; type: string; warrant: string; confidence: number; required: boolean }[]
   stopReason?: string
   lenses?: string[]
   questions?: string[]
+  externalDropped: number
+}
+
+function collectChildren(
+  rawChildren: unknown[],
+  input: ExpandInput,
+  allowOriginals: boolean,
+): { children: ValidatedChild[]; externalDropped: number } {
+  const children: ValidatedChild[] = []
+  let originalCount = 0
+  let externalCount = 0
+  let externalDropped = 0
+  const externalBlocked =
+    !input.allowExternal ||
+    input.externalUsed >= MAX_EXTERNAL_TOTAL ||
+    input.externalDepth >= MAX_EXTERNAL_DEPTH
+
+  for (let i = 0; i < rawChildren.length; i += 1) {
+    const raw = rawChildren[i]
+    if (typeof raw !== 'object' || raw === null) continue
+
+    if ((raw as Record<string, unknown>).external === true) {
+      if (externalBlocked || externalCount >= MAX_EXTERNAL_CHILDREN) {
+        externalDropped += 1
+        continue
+      }
+      const result = validateExternalChild(raw)
+      if (!result) {
+        externalDropped += 1
+        continue
+      }
+      externalDropped += result.badRefs
+      externalCount += 1
+      children.push({
+        ...result.child,
+        id: `${input.node.id}-c${children.length + 1}`,
+        modelIndex: i + 1,
+      })
+      continue
+    }
+
+    if (!allowOriginals || originalCount >= input.maxChildren) continue
+    const child = validateChild(raw)
+    if (!child) continue
+    originalCount += 1
+    children.push({
+      ...child,
+      external: false,
+      id: `${input.node.id}-c${children.length + 1}`,
+      modelIndex: i + 1,
+    })
+  }
+  return { children, externalDropped }
+}
+
+function validateEdges(
+  rawEdges: unknown[],
+  input: ExpandInput,
+  children: ValidatedChild[],
+): ValidatedOutput['edges'] {
+  const idByModelIndex = new Map(children.map((c) => [c.modelIndex, c.id]))
+  const edges: ValidatedOutput['edges'] = []
+  for (const rawEdge of rawEdges) {
+    if (typeof rawEdge !== 'object' || rawEdge === null) continue
+    const e = rawEdge as Record<string, unknown>
+    if (
+      !isNonEmptyString(e.from) || !isNonEmptyString(e.warrant) ||
+      !includes(EDGE_TYPES, e.type) || !isConfidence(e.confidence) ||
+      typeof e.required !== 'boolean' || e.to !== input.node.id
+    ) continue
+    const m = /^child-(\d+)$/.exec(e.from)
+    if (!m) continue
+    const fromId = idByModelIndex.get(Number(m[1]))
+    if (!fromId) continue
+    edges.push({
+      id: `${input.node.id}-e${edges.length + 1}`,
+      from: fromId, to: input.node.id, type: e.type,
+      warrant: e.warrant, confidence: e.confidence, required: e.required,
+    })
+  }
+  return edges
 }
 
 function validateModelOutput(raw: unknown, input: ExpandInput): ValidatedOutput | null {
@@ -157,7 +390,7 @@ function validateModelOutput(raw: unknown, input: ExpandInput): ValidatedOutput 
   if (!Array.isArray(o.children) || !Array.isArray(o.edges)) return null
 
   if (o.status !== 'structured' && o.status !== 'contested') {
-    const out: ValidatedOutput = { status: o.status, children: [], edges: [] }
+    const out: ValidatedOutput = { status: o.status, children: [], edges: [], externalDropped: 0 }
     if (o.status === 'ill_structured') {
       if (Array.isArray(o.lenses)) {
         const lenses: string[] = []
@@ -178,36 +411,22 @@ function validateModelOutput(raw: unknown, input: ExpandInput): ValidatedOutput 
     } else if (isNonEmptyString(o.stopReason)) {
       out.stopReason = o.stopReason.slice(0, 300)
     }
+    if (DEAD_END_EXTERNAL_STATUSES.has(o.status)) {
+      const collected = collectChildren(o.children, input, false)
+      out.children = collected.children
+      out.externalDropped = collected.externalDropped
+      out.edges = validateEdges(o.edges, input, collected.children)
+    }
     return out
   }
 
-  const children: (RawChild & { id: string })[] = []
-  for (const rawChild of o.children) {
-    if (children.length >= input.maxChildren) break
-    const child = validateChild(rawChild)
-    if (child) children.push({ ...child, id: `${input.node.id}-c${children.length + 1}` })
+  const collected = collectChildren(o.children, input, true)
+  return {
+    status: o.status,
+    children: collected.children,
+    edges: validateEdges(o.edges, input, collected.children),
+    externalDropped: collected.externalDropped,
   }
-
-  const edges: ValidatedOutput['edges'] = []
-  for (const rawEdge of o.edges) {
-    if (typeof rawEdge !== 'object' || rawEdge === null) continue
-    const e = rawEdge as Record<string, unknown>
-    if (
-      !isNonEmptyString(e.from) || !isNonEmptyString(e.warrant) ||
-      !includes(EDGE_TYPES, e.type) || !isConfidence(e.confidence) ||
-      typeof e.required !== 'boolean' || e.to !== input.node.id
-    ) continue
-    const m = /^child-(\d+)$/.exec(e.from)
-    if (!m) continue
-    const idx = Number(m[1]) - 1
-    if (idx < 0 || idx >= children.length) continue
-    edges.push({
-      id: `${input.node.id}-e${edges.length + 1}`,
-      from: children[idx].id, to: input.node.id, type: e.type,
-      warrant: e.warrant, confidence: e.confidence, required: e.required,
-    })
-  }
-  return { status: o.status, children, edges }
 }
 
 interface VerificationSummary {
@@ -216,11 +435,14 @@ interface VerificationSummary {
   semanticDropped: number
   partial: number
   unchecked: number
+  external: number
+  externalRefs: number
+  externalDropped: number
 }
 
 async function judgeQuotes(
   baseUrl: string, apiKey: string, model: string,
-  children: ValidatedOutput['children'],
+  children: ValidatedOriginal[],
 ): Promise<Map<string, JudgeVerdict> | null> {
   const ids = children.map((c) => c.id)
   const systemPrompt = buildJudgeSystemPrompt()
@@ -249,48 +471,136 @@ async function judgeQuotes(
   }
 }
 
-/** Two-pass citation check: verbatim substring, then LLM judges quote → oneLine support. */
+interface LinkCheckResult {
+  reachable: boolean
+  status?: number
+  checkedAt: string
+}
+
+function discardBody(res: Response): void {
+  try {
+    void res.body?.cancel()
+  } catch {
+    // body already consumed or empty
+  }
+}
+
+/** HEAD first; retry GET on 403/405/network error. Never throws. */
+async function checkLink(url: string): Promise<LinkCheckResult> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), LINK_TIMEOUT_MS)
+  const checkedAt = new Date().toISOString()
+  const init = { redirect: 'follow' as const, signal: controller.signal }
+  try {
+    let head: Response | null = null
+    try {
+      head = await fetch(url, { ...init, method: 'HEAD' })
+      discardBody(head)
+    } catch {
+      head = null
+    }
+    if (head && head.status < 400) {
+      return { reachable: true, status: head.status, checkedAt }
+    }
+    if (head && head.status !== 403 && head.status !== 405) {
+      return { reachable: false, status: head.status, checkedAt }
+    }
+    try {
+      const get = await fetch(url, { ...init, method: 'GET' })
+      discardBody(get)
+      return { reachable: get.status < 400, status: get.status, checkedAt }
+    } catch {
+      return head
+        ? { reachable: false, status: head.status, checkedAt }
+        : { reachable: false, checkedAt }
+    }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function attachLinkChecks(children: ValidatedExternal[]): Promise<void> {
+  const tasks: Promise<void>[] = []
+  for (const child of children) {
+    for (const ref of child.externalSources) {
+      tasks.push(checkLink(ref.url).then((result) => {
+        ref.reachable = result.reachable
+        if (result.status !== undefined) ref.status = result.status
+        ref.checkedAt = result.checkedAt
+      }))
+    }
+  }
+  if (tasks.length > 0) await Promise.all(tasks)
+}
+
+/** Two-pass citation check for original children; external children skip verification. */
 async function verifyExpansion(
   result: ValidatedOutput,
   input: ExpandInput,
   baseUrl: string, apiKey: string, model: string,
 ): Promise<ValidatedOutput & { verification: VerificationSummary }> {
-  const checked = result.children.length
+  const externals = result.children.filter((c): c is ValidatedExternal => c.external === true)
+  await attachLinkChecks(externals)
+
+  const externalCounters = {
+    external: externals.length,
+    externalRefs: externals.reduce((n, c) => n + c.externalSources.length, 0),
+    externalDropped: result.externalDropped,
+  }
+  const originals = result.children.filter((c): c is ValidatedOriginal => c.external !== true)
+  const checked = originals.length
+  const finish = (
+    children: ValidatedChild[],
+    edges: ValidatedOutput['edges'],
+    status: string,
+    counters: Omit<VerificationSummary, 'external' | 'externalRefs' | 'externalDropped'>,
+  ) => ({
+    status,
+    children,
+    edges,
+    ...(result.stopReason !== undefined ? { stopReason: result.stopReason } : {}),
+    ...(result.lenses ? { lenses: result.lenses } : {}),
+    ...(result.questions ? { questions: result.questions } : {}),
+    verification: { ...counters, ...externalCounters },
+  })
+
   if (checked === 0) {
-    return {
-      ...result,
-      verification: { checked, substringDropped: 0, semanticDropped: 0, partial: 0, unchecked: 0 },
-    }
+    const status = result.status === 'structured' || result.status === 'contested'
+      ? (result.children.length > 0 ? result.status : 'insufficient_source')
+      : result.status
+    return finish(result.children, result.edges, status, {
+      checked: 0, substringDropped: 0, semanticDropped: 0, partial: 0, unchecked: 0,
+    })
   }
 
-  const anchored = result.children.filter((c) => isVerbatimQuote(c.source.quote, input.paperText))
+  const anchored = originals.filter((c) => isVerbatimQuote(c.source.quote, input.paperText))
   const substringDropped = checked - anchored.length
-  const anchoredIds = new Set(anchored.map((c) => c.id))
-  let edges = result.edges.filter((e) => anchoredIds.has(e.from))
-
   const verdicts = anchored.length > 0
     ? await judgeQuotes(baseUrl, apiKey, model, anchored)
     : null
   const applied = applyVerdicts(anchored, verdicts)
-  const finalIds = new Set(applied.children.map((c) => c.id))
-  edges = edges.filter((e) => finalIds.has(e.from))
 
+  const appliedById = new Map(applied.children.map((c) => [c.id, c]))
+  const keptIds = new Set<string>([
+    ...applied.children.map((c) => c.id),
+    ...externals.map((c) => c.id),
+  ])
+  const children = result.children
+    .filter((c) => keptIds.has(c.id))
+    .map((c) => (c.external === true ? c : appliedById.get(c.id)))
+    .filter((c): c is ValidatedChild => c !== undefined)
+  const edges = result.edges.filter((e) => keptIds.has(e.from))
   const status = result.status === 'structured' || result.status === 'contested'
-    ? (applied.children.length > 0 ? result.status : 'insufficient_source')
+    ? (children.length > 0 ? result.status : 'insufficient_source')
     : result.status
 
-  return {
-    status,
-    children: applied.children,
-    edges,
-    verification: {
-      checked,
-      substringDropped,
-      semanticDropped: applied.semanticDropped,
-      partial: applied.partial,
-      unchecked: applied.unchecked,
-    },
-  }
+  return finish(children, edges, status, {
+    checked,
+    substringDropped,
+    semanticDropped: applied.semanticDropped,
+    partial: applied.partial,
+    unchecked: applied.unchecked,
+  })
 }
 
 async function callLlm(
@@ -333,10 +643,14 @@ async function handleExpand(request: Request, headers: Record<string, string>): 
     return Response.json({ ok: false, error: 'invalid_input' }, { status: 400, headers })
   }
 
-  const systemPrompt = buildSystemPrompt(input.maxChildren)
+  const systemPrompt = buildSystemPrompt(input.maxChildren, input.allowExternal)
   const userPayload = JSON.stringify({
     target: input.target, node: input.node, lens: input.lens,
-    maxChildren: input.maxChildren, paperText: input.paperText,
+    maxChildren: input.maxChildren,
+    allowExternal: input.allowExternal,
+    externalUsed: input.externalUsed,
+    externalDepth: input.externalDepth,
+    paperText: input.paperText,
   })
 
   let upstream: Response
@@ -382,7 +696,7 @@ async function handleExpand(request: Request, headers: Record<string, string>): 
 
 function buildTargetsSystemPrompt(): string {
   return [
-    '你是论文学习目标抽取器。从 user 消息里的 paperText 抽取最多 3 个候选学习目标。',
+    '你是学习材料目标抽取器。从 user 消息里的 paperText（论文、博客、讲义、视频文字稿等）抽取最多 3 个候选学习目标。',
     '只输出一个 JSON 对象，不要输出任何其他文字、解释或 Markdown 代码块。',
     '格式：{"candidates":[{"title":"...","gloss":"...","type":"conclusion","reason":"...","confidence":0.92}],"recommended":0}',
     '规则：',
@@ -397,7 +711,7 @@ function buildTargetsSystemPrompt(): string {
     '   正例：title「self-attention 可以替代 recurrence 完成序列转换」gloss「让模型一次看到整句，而不是像 RNN 那样一个词一个词往后传」',
     '7. 候选之间不要重复同一主张。',
     '8. recommended 是主结论候选在 candidates 中的下标（从 0 开始）。',
-    '9. 只能依据 paperText 抽取，不要编造论文没有的主张。',
+    '9. 只能依据 paperText 抽取，不要编造材料没有的主张。',
   ].join('\n')
 }
 

@@ -25,6 +25,17 @@ export interface SourceSpan {
   supportReason?: string
 }
 
+export interface ExternalSource {
+  title: string
+  url: string
+  kind: 'paper' | 'blog' | 'textbook' | 'docs'
+  trust: 'high' | 'medium' | 'low'
+  trustReason: string
+  reachable?: boolean
+  status?: number
+  checkedAt?: string
+}
+
 export interface GraphNode {
   id: string
   type: NodeType
@@ -33,6 +44,9 @@ export interface GraphNode {
   whyNeeded: string
   source: SourceSpan | null
   external?: boolean
+  sourceNote?: string
+  externalSources?: ExternalSource[]
+  externalDepth?: number
   status: DecompositionStatus
   confidence: number
   mastery: 'unknown' | 'known' | 'learning' | 'skip'

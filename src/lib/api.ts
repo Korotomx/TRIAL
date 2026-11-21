@@ -1,5 +1,6 @@
 import type {
   DecompositionStatus,
+  ExternalSource,
   GraphEdge,
   Lens,
   NodeType,
@@ -35,6 +36,9 @@ export interface ExpandInput {
   lens: Lens
   maxChildren: number
   paperText: string
+  allowExternal?: boolean
+  externalUsed?: number
+  externalDepth?: number
 }
 
 export interface ExpandChild {
@@ -49,7 +53,12 @@ export interface ExpandChild {
     verified?: boolean
     support?: 'yes' | 'partial' | 'no' | 'unchecked'
     supportReason?: string
-  }
+  } | null
+  external?: boolean
+  sourceNote?: string
+  externalSources?: ExternalSource[]
+  verified?: boolean
+  support?: 'unchecked'
   confidence: number
 }
 
@@ -68,6 +77,9 @@ export interface ExpandResponse {
     semanticDropped: number
     partial: number
     unchecked: number
+    external: number
+    externalRefs: number
+    externalDropped: number
   }
 }
 
@@ -124,7 +136,7 @@ export function expandNode(input: ExpandInput): Promise<ExpandResponse> {
 const ERROR_MESSAGES: Record<string, string> = {
   service_not_configured: '服务尚未配置，暂时无法调用模型',
   upstream_error: '模型服务暂时不可用，请稍后重试',
-  invalid_input: '输入不合法，请检查论文文本后重试',
+  invalid_input: '输入不合法，请检查材料文本后重试',
   invalid_json: '模型返回格式异常，请重试',
   network_error: '网络请求失败或超时，请重试',
 }

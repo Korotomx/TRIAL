@@ -79,6 +79,14 @@ function normalizeTitle(title: string): string {
   return title.trim().toLowerCase().replace(/\s+/g, ' ')
 }
 
+function hasExternalChild(graph: GraphData, id: string): boolean {
+  return graph.edges.some(
+    (e) =>
+      e.to === id &&
+      graph.nodes.some((n) => n.id === e.from && n.external === true),
+  )
+}
+
 export default function Canvas() {
   const [graph, setGraph] = useState<GraphData | null>(null)
   const [graphMode, setGraphMode] = useState<'sample' | 'live'>('live')
@@ -105,6 +113,7 @@ export default function Canvas() {
     new Set(),
   )
   const [onlyMainline, setOnlyMainline] = useState(false)
+  const [strictSource, setStrictSource] = useState(false)
   const [mastery, setMastery] = useState<Record<string, MasteryState>>({})
   const [history, setHistory] = useState<Array<Record<string, MasteryState>>>(
     [],
@@ -189,8 +198,13 @@ export default function Canvas() {
     if (inflightRef.current || expandingId) return
     const parent = g.nodes.find((n) => n.id === id)
     if (!parent) return
+    if (parent.external) return
     const refining = lensOverride !== undefined && parent.status === 'ill_structured'
-    if (!refining && (parent.childrenLoaded || parent.status !== 'structured')) return
+    const externalExplain =
+      !strictSource &&
+      DEAD_END_STATUSES.has(parent.status) &&
+      !hasExternalChild(g, parent.id)
+    if (!refining && !externalExplain && (parent.childrenLoaded || parent.status !== 'structured')) return
 
     inflightRef.current = id
     setExpandingId(id)
@@ -209,6 +223,9 @@ export default function Canvas() {
         lens: lensOverride ?? g.lens,
         maxChildren: 3,
         paperText,
+        allowExternal: !strictSource,
+        externalUsed: g.nodes.filter((n) => n.external).length,
+        externalDepth: parent.externalDepth ?? 0,
       })
 
       if (res.children.length === 0) {
@@ -250,25 +267,39 @@ export default function Canvas() {
           idRemap.set(child.id, existingId)
           continue
         }
-        const newNode: GraphNode = {
+        const baseNode = {
           id: child.id,
           type: child.type,
           title: child.title,
           oneLine: child.oneLine,
           whyNeeded: child.whyNeeded,
-          source: {
-            docId: 'paper',
-            section: child.source.section || undefined,
-            quote: child.source.quote,
-            verified: child.source.verified,
-            support: child.source.support,
-            supportReason: child.source.supportReason,
-          },
-          status: 'structured',
+          status: 'structured' as const,
           confidence: child.confidence,
-          mastery: 'unknown',
+          mastery: 'unknown' as const,
           childrenLoaded: false,
         }
+        const newNode: GraphNode = child.external
+          ? {
+              ...baseNode,
+              source: null,
+              external: true,
+              sourceNote: child.sourceNote,
+              externalSources: child.externalSources ?? [],
+              externalDepth: (parent.externalDepth ?? 0) + 1,
+            }
+          : {
+              ...baseNode,
+              source: child.source
+                ? {
+                    docId: 'paper',
+                    section: child.source.section || undefined,
+                    quote: child.source.quote,
+                    verified: child.source.verified,
+                    support: child.source.support,
+                    supportReason: child.source.supportReason,
+                  }
+                : null,
+            }
         newNodes.push(newNode)
         existingByTitle.set(key, newNode.id)
         idRemap.set(child.id, newNode.id)
@@ -442,9 +473,17 @@ export default function Canvas() {
 
   const canFetchExpandFor = (node: GraphNode) =>
     graphMode === 'live' &&
+    !node.external &&
     node.status === 'structured' &&
     !node.childrenLoaded &&
     mastery[node.id] !== 'known'
+
+  const canExplainExternalFor = (node: GraphNode) =>
+    graphMode === 'live' &&
+    !strictSource &&
+    !node.external &&
+    DEAD_END_STATUSES.has(node.status) &&
+    !hasExternalChild(graph, node.id)
 
   const selectedNode =
     graph.nodes.find((n) => n.id === selectedNodeId) ?? null
@@ -463,6 +502,8 @@ export default function Canvas() {
         expanding: expandingId === n.id,
         onFetchExpand: () => void handleExpandNode(n.id),
         onOpenEvidence: () => setEvidenceNodeId(n.id),
+        canExplainExternal: canExplainExternalFor(n.data.node),
+        onExplainExternal: () => void handleExpandNode(n.id),
       },
     }))
   const displayEdges = allEdges.filter(
@@ -663,6 +704,12 @@ export default function Canvas() {
           onOpenEvidence={() =>
             selectedNode && setEvidenceNodeId(selectedNode.id)
           }
+          canExplainExternal={
+            selectedNode ? canExplainExternalFor(selectedNode) : false
+          }
+          onExplainExternal={() =>
+            selectedNode && void handleExpandNode(selectedNode.id)
+          }
         />
       </div>
       <DetailBar
@@ -670,6 +717,8 @@ export default function Canvas() {
         onDetailLevelChange={handleDetailLevelChange}
         onlyMainline={onlyMainline}
         onOnlyMainlineChange={setOnlyMainline}
+        strictSource={strictSource}
+        onStrictSourceChange={setStrictSource}
         knownCount={knownCount}
         skipCount={skipCount}
         visibleCount={visibleIds.size}

@@ -97,6 +97,7 @@ assert.equal(data.edges.length, 1)
 assert.equal(data.edges[0].from, 'layer-c1')
 assert.deepEqual(data.verification, {
   checked: 3, substringDropped: 1, semanticDropped: 1, partial: 0, unchecked: 0,
+  external: 0, externalRefs: 0, externalDropped: 0,
 })
 
 // Missing paperText is rejected.

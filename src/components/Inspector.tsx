@@ -8,6 +8,7 @@ import type {
 } from '../types/graph'
 import type { MasteryState } from '../graph/visibility'
 import { evidenceLabel } from '../lib/confidence'
+import ExternalRefs from './ExternalRefs'
 
 const typeLabels: Record<NodeType, string> = {
   goal: '目标',
@@ -63,6 +64,8 @@ interface InspectorProps {
   onRefineLens?: (lens: Lens) => void
   selectedLens?: Lens | null
   onOpenEvidence?: () => void
+  canExplainExternal?: boolean
+  onExplainExternal?: () => void
 }
 
 export default function Inspector({
@@ -80,6 +83,8 @@ export default function Inspector({
   onRefineLens,
   selectedLens = null,
   onOpenEvidence,
+  canExplainExternal = false,
+  onExplainExternal,
 }: InspectorProps) {
   const [showConfidenceHelp, setShowConfidenceHelp] = useState(false)
   const confidenceHelpRef = useRef<HTMLDivElement>(null)
@@ -151,6 +156,11 @@ export default function Inspector({
               已到叶子
             </span>
           )}
+          {node.external && (
+            <span className="badge bg-info-400/15 text-info-400">
+              外部知识（非原文）
+            </span>
+          )}
         </div>
         <button
           type="button"
@@ -166,6 +176,32 @@ export default function Inspector({
         {node.title}
       </h2>
       <p className="mt-1 break-words text-sm leading-5 text-mist-500">{node.oneLine}</p>
+
+      {node.external && (
+        <section className="mt-4 rounded-lg border border-info-400/40 bg-info-400/10 p-3">
+          <h3 className="text-xs font-medium text-info-400">
+            外部知识（非原文）
+          </h3>
+          <p className="mt-1 break-words text-sm leading-5 text-mist-300">
+            {node.sourceNote}
+          </p>
+          <p className="mt-2 text-xs leading-5 text-mist-500">
+            这是模型常识，未通过原文核验，建议自行核对
+          </p>
+          {node.externalSources && node.externalSources.length > 0 && (
+            <div className="mt-2">
+              <ExternalRefs sources={node.externalSources} />
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={onOpenEvidence}
+            className="btn btn-sm btn-secondary mt-2 h-10 md:h-7"
+          >
+            查看证据
+          </button>
+        </section>
+      )}
 
       {node.status === 'contested' && (
         <section className="mt-4 grid grid-cols-2 gap-2">
@@ -240,7 +276,13 @@ export default function Inspector({
               <p className="font-medium text-mist-100">
                 模型自评 {(node.confidence * 100).toFixed(0)}%（未校准）
               </p>
-              <p className="mt-1">证据：{evidenceLabel(node.source)}</p>
+              <p className="mt-1">
+                证据：
+                {node.external ? '外部知识（未核验）' : evidenceLabel(node.source)}
+              </p>
+              {node.external && (
+                <p className="mt-1">外部知识不封顶，保留模型自评</p>
+              )}
               <p className="mt-1 text-mist-500">
                 参考阈值：≥0.7 高，可直接用；0.4–0.7 中，建议对照原文；&lt;0.4
                 低，视为待验证
@@ -317,6 +359,17 @@ export default function Inspector({
           className="btn mt-5 h-10 w-full border-accent-600 bg-accent-500/15 text-accent-400 hover:bg-accent-500/25 md:h-8"
         >
           {expanding ? '展开中…' : '展开前置'}
+        </button>
+      )}
+
+      {canExplainExternal && (
+        <button
+          type="button"
+          disabled={expanding}
+          onClick={onExplainExternal}
+          className="btn mt-5 h-10 w-full border-info-400/60 bg-info-400/10 text-info-400 hover:bg-info-400/20 md:h-8"
+        >
+          {expanding ? '展开中…' : '还不懂，补外部解释'}
         </button>
       )}
 
