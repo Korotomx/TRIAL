@@ -19,6 +19,9 @@ export interface SourceSpan {
   page?: number
   section?: string
   quote: string
+  /** Expand 返回：quote 已通过 paperText 子串 + 语义核验 */
+  verified?: boolean
+  support?: 'yes' | 'partial' | 'no' | 'unchecked'
 }
 
 export interface GraphNode {
