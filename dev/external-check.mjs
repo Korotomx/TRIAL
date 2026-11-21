@@ -18,6 +18,10 @@ const baseParent = {
 }
 
 let modelOutput = null
+let forcedOutput = null
+let forcedShouldFail = false
+let normalCalls = 0
+let forcedCalls = 0
 let judgeIds = []
 const linkMethods = new Map()
 
@@ -26,11 +30,18 @@ globalThis.fetch = async (url, init = {}) => {
   const u = String(url)
   if (u.includes('/chat/completions')) {
     const body = JSON.parse(init.body)
-    if (body.messages[0].content.includes('引文核验器')) {
+    const systemPrompt = body.messages[0].content
+    if (systemPrompt.includes('引文核验器')) {
       return jsonResponse({
         items: judgeIds.map((id) => ({ id, support: 'yes', reason: '直接支撑' })),
       })
     }
+    if (systemPrompt.includes('外部知识补全器')) {
+      forcedCalls += 1
+      if (forcedShouldFail) return new Response('', { status: 500 })
+      return jsonResponse(forcedOutput)
+    }
+    normalCalls += 1
     return jsonResponse(modelOutput)
   }
 
@@ -59,8 +70,14 @@ function jsonResponse(payload) {
 
 const { handler } = await import('../functions/app/handler.ts')
 
-async function expand(output, { judge = [], extra = {}, node = {} } = {}) {
+async function expand(output, {
+  judge = [], extra = {}, node = {}, forced = null, forcedFail = false,
+} = {}) {
   modelOutput = output
+  forcedOutput = forced
+  forcedShouldFail = forcedFail
+  normalCalls = 0
+  forcedCalls = 0
   judgeIds = judge
   const response = await handler(new Request('https://example.qoder.zone/functions/v1/app/expand', {
     method: 'POST',
@@ -283,6 +300,147 @@ const requiresEdge = {
   assert.equal(refs[2].status, undefined)
   assert.ok(refs.every((r) => typeof r.checkedAt === 'string'))
   console.log('i) link checks: 200 reachable, 404 unreachable, timeout unreachable ✓')
+}
+
+const emptyInsufficient = {
+  status: 'insufficient_source',
+  children: [],
+  edges: [],
+  stopReason: '材料没有覆盖这个目标',
+}
+const emptyAtomicFact = {
+  status: 'atomic_fact',
+  children: [],
+  edges: [],
+  stopReason: '这是一个单一事实，没有可拆的前置逻辑',
+}
+const secondEdge = {
+  ...requiresEdge,
+  from: 'child-2',
+  warrant: '第二个外部前置也必要',
+}
+
+// r4.6 a) insufficient_source 空 → 强制 external → structured + externalOnly
+{
+  const data = await expand(emptyInsufficient, {
+    node: { status: 'insufficient_source' },
+    forced: {
+      status: 'insufficient_source',
+      children: [
+        externalChild({ title: '外部前置一' }),
+        externalChild({ title: '外部前置二' }),
+      ],
+      edges: [requiresEdge, secondEdge],
+      stopReason: '原文未覆盖，使用外部知识补全',
+    },
+  })
+  assert.equal(normalCalls, 1)
+  assert.equal(forcedCalls, 1)
+  assert.equal(data.status, 'structured')
+  assert.equal(data.externalOnly, true)
+  assert.equal(data.children.length, 2)
+  assert.equal(data.verification.external, 2)
+  assert.equal(data.edges.length, 2)
+  assert.ok(data.children.every((c) => c.external === true && c.source === null))
+  console.log('r4.6 a) insufficient_source forced to structured + externalOnly ✓')
+}
+
+// r4.6 b) atomic_fact 空 → 强制 1 个 external 解释 → 保持 atomic_fact
+{
+  const data = await expand(emptyAtomicFact, {
+    node: { status: 'atomic_fact' },
+    forced: {
+      status: 'atomic_fact',
+      children: [externalChild({ type: 'example', title: '事实的直观例子' })],
+      edges: [requiresEdge],
+      stopReason: '这是单一事实',
+    },
+  })
+  assert.equal(normalCalls, 1)
+  assert.equal(forcedCalls, 1)
+  assert.equal(data.status, 'atomic_fact')
+  assert.equal(data.externalOnly, undefined)
+  assert.equal(data.children.length, 1)
+  assert.equal(data.children[0].external, true)
+  assert.equal(data.verification.external, 1)
+  assert.equal(data.stopReason, emptyAtomicFact.stopReason)
+  console.log('r4.6 b) atomic_fact forced explanation keeps atomic status ✓')
+}
+
+// r4.6 c) allowExternal=false → 只调用一次，不进入兜底
+{
+  const data = await expand(emptyAtomicFact, {
+    node: { status: 'atomic_fact' },
+    extra: { allowExternal: false },
+    forced: {
+      status: 'atomic_fact',
+      children: [externalChild()],
+      edges: [requiresEdge],
+    },
+  })
+  assert.equal(normalCalls, 1)
+  assert.equal(forcedCalls, 0)
+  assert.equal(data.status, 'atomic_fact')
+  assert.equal(data.children.length, 0)
+  console.log('r4.6 c) allowExternal=false skips forced external ✓')
+}
+
+// r4.6 d) ill_structured → 不进入兜底
+{
+  const data = await expand({
+    status: 'ill_structured',
+    children: [],
+    edges: [],
+    lenses: ['concept', 'argument'],
+    questions: ['目标具体指什么？'],
+  }, {
+    node: { status: 'ill_structured' },
+    forced: {
+      status: 'ill_structured',
+      children: [externalChild()],
+      edges: [requiresEdge],
+    },
+  })
+  assert.equal(normalCalls, 1)
+  assert.equal(forcedCalls, 0)
+  assert.equal(data.status, 'ill_structured')
+  assert.equal(data.children.length, 0)
+  assert.deepEqual(data.lenses, ['concept', 'argument'])
+  console.log('r4.6 d) ill_structured skips forced external ✓')
+}
+
+// r4.6 e) 第二次也返回空 → 保留第一次 insufficient_source
+{
+  const data = await expand(emptyInsufficient, {
+    node: { status: 'insufficient_source' },
+    forced: {
+      status: 'insufficient_source',
+      children: [],
+      edges: [],
+      stopReason: '确实无法给出可靠外部补全',
+    },
+  })
+  assert.equal(normalCalls, 1)
+  assert.equal(forcedCalls, 1)
+  assert.equal(data.status, 'insufficient_source')
+  assert.equal(data.externalOnly, undefined)
+  assert.equal(data.children.length, 0)
+  assert.equal(data.stopReason, emptyInsufficient.stopReason)
+  console.log('r4.6 e) empty forced result keeps first insufficient_source ✓')
+}
+
+// r4.6 f) 第二次调用失败 → 保留第一次结果
+{
+  const data = await expand(emptyInsufficient, {
+    node: { status: 'insufficient_source' },
+    forcedFail: true,
+  })
+  assert.equal(normalCalls, 1)
+  assert.equal(forcedCalls, 1)
+  assert.equal(data.status, 'insufficient_source')
+  assert.equal(data.externalOnly, undefined)
+  assert.equal(data.children.length, 0)
+  console.log('r4.6 f) forced call failure keeps first result ✓')
 }
 
 globalThis.fetch = originalFetch

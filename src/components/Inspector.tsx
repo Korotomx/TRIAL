@@ -225,6 +225,11 @@ export default function Inspector({
           aria-hidden="true"
         />
         {tabBar}
+        {node.externalOnly && (
+          <div className="mt-3 rounded-lg border border-warning-400/40 bg-warning-400/10 p-3 text-sm leading-5 text-warning-400">
+            该目标由外部知识补全，原文未覆盖
+          </div>
+        )}
         <div className="mt-3 flex items-start justify-between gap-2">
         <div className="flex flex-wrap gap-1.5">
           <span className="badge badge-neutral">

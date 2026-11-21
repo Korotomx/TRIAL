@@ -167,6 +167,24 @@ function buildSystemPrompt(maxChildren: number, allowExternal: boolean): string 
   return rules.join('\n')
 }
 
+function buildForcedExternalPrompt(maxChildren: number): string {
+  return [
+    '你是先修知识图谱的外部知识补全器。当前节点在原文中已经无法继续分解，但仍允许使用外部知识补全。',
+    '只输出一个 JSON 对象，不要输出任何其他文字、解释或 Markdown 代码块。',
+    '输出格式：{"status":"...","children":[...],"edges":[...],"stopReason":"..."}',
+    '规则：',
+    '1. 本次只能输出 external 子节点，绝不能输出原文子节点；每个 child 必须 external=true、source=null。',
+    '2. 若输入节点 status 是 atomic_definition / atomic_fact / atomic_skill：返回 1 个 external 解释/例子子节点，type 用 example、concept 或 definition，帮助理解当前节点；不要伪装成可继续分解。',
+    '3. 若输入节点 status 是 unknown 或 insufficient_source：返回 1-3 个 external 必要前置，type 用 concept、skill、definition 等，帮助补足缺失的推理前提。',
+    '4. 每条边必须是 requires，from 用 "child-1"、"child-2"……按 children 数组顺序编号，to 固定为输入父节点的 id，并写清 warrant。',
+    `5. children 最多 ${maxChildren} 个，只补关键路径上的必要项，不扩展到无关领域。`,
+    '6. sourceNote 必填，写领域/概念，不写页码/DOI/作者，不超过 200 字；externalSources 0-3 条，每条 title 非空且不超过 200 字、url 必须是 http/https 且不超过 500、kind 取 paper/blog/textbook/docs、trust 取 high/medium/low、trustReason 非空且不超过 200 字。',
+    '7. 绝不编造引文、章节号、DOI、URL、作者；没有可靠链接就留空 externalSources。外部内容都是模型常识，会被标为未核验。',
+    '8. 如果确实无法给出有教学价值的外部补全，返回输入节点的原 status + children:[] + stopReason，说明缺什么，不要硬编。',
+    '9. 输出 status 使用输入节点原 status；补全成功时仍由服务端决定最终状态。',
+  ].join('\n')
+}
+
 interface RawChild {
   title: string
   type: string
@@ -438,6 +456,108 @@ function validateModelOutput(raw: unknown, input: ExpandInput): ValidatedOutput 
   }
 }
 
+function shouldForceExternal(input: ExpandInput, result: ValidatedOutput): boolean {
+  return (
+    input.allowExternal &&
+    result.children.length === 0 &&
+    result.status !== 'ill_structured' &&
+    DEAD_END_EXTERNAL_STATUSES.has(result.status)
+  )
+}
+
+async function tryForcedExternal(
+  input: ExpandInput,
+  baseUrl: string, apiKey: string, model: string,
+): Promise<ValidatedOutput | null> {
+  const systemPrompt = buildForcedExternalPrompt(input.maxChildren)
+  const userPayload = JSON.stringify({
+    target: input.target, node: input.node, lens: input.lens,
+    maxChildren: input.maxChildren,
+    allowExternal: input.allowExternal,
+    externalUsed: input.externalUsed,
+    externalDepth: input.externalDepth,
+    forceExternal: true,
+    paperText: input.paperText,
+  })
+
+  let upstream: Response
+  try {
+    upstream = await callLlm(baseUrl, apiKey, model, systemPrompt, userPayload, true)
+    if (upstream.status === 400 || upstream.status === 404 || upstream.status === 422) {
+      upstream = await callLlm(baseUrl, apiKey, model, systemPrompt, userPayload, false)
+    }
+  } catch (err) {
+    console.error('forced_external_fetch_failed', err instanceof Error ? err.name : 'unknown')
+    return null
+  }
+  if (!upstream.ok) {
+    console.error('forced_external_http_status', upstream.status)
+    return null
+  }
+
+  let parsed: unknown = null
+  try {
+    const data = await upstream.json() as { choices?: { message?: { content?: unknown } }[] }
+    const content = data.choices?.[0]?.message?.content
+    if (typeof content === 'string') {
+      parsed = JSON.parse(content.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, ''))
+    }
+  } catch {
+    parsed = null
+  }
+  const validated = parsed === null ? null : validateModelOutput(parsed, input)
+  if (!validated) return null
+
+  const externals = validated.children.filter(
+    (c): c is ValidatedExternal => c.external === true,
+  )
+  if (externals.length === 0) return null
+
+  const childIds = new Set(externals.map((c) => c.id))
+  const edges = validated.edges.filter((e) => childIds.has(e.from))
+  const edgeSources = new Set(edges.map((e) => e.from))
+  for (const child of externals) {
+    if (edgeSources.has(child.id)) continue
+    edges.push({
+      id: `${input.node.id}-force-e${edges.length + 1}`,
+      from: child.id,
+      to: input.node.id,
+      type: 'requires',
+      warrant: input.node.status.startsWith('atomic_')
+        ? `外部知识帮助理解「${input.node.title}」`
+        : `「${child.title}」是理解「${input.node.title}」的必要外部前置`,
+      confidence: 0.6,
+      required: true,
+    })
+  }
+
+  return {
+    status: validated.status,
+    children: externals,
+    edges,
+    ...(validated.stopReason !== undefined ? { stopReason: validated.stopReason } : {}),
+    externalDropped: validated.externalDropped + (validated.children.length - externals.length),
+  }
+}
+
+function mergeForcedExternal(
+  first: ValidatedOutput,
+  forced: ValidatedOutput,
+): { result: ValidatedOutput; externalOnly: boolean } {
+  const atomic = first.status.startsWith('atomic_')
+  const stopReason = first.stopReason ?? forced.stopReason
+  return {
+    result: {
+      status: atomic ? first.status : 'structured',
+      children: forced.children,
+      edges: forced.edges,
+      ...(stopReason !== undefined ? { stopReason } : {}),
+      externalDropped: first.externalDropped + forced.externalDropped,
+    },
+    externalOnly: !atomic,
+  }
+}
+
 interface VerificationSummary {
   checked: number
   substringDropped: number
@@ -694,13 +814,28 @@ async function handleExpand(request: Request, headers: Record<string, string>): 
   } catch {
     parsed = null
   }
-  const result = parsed === null ? null : validateModelOutput(parsed, input)
+  let result = parsed === null ? null : validateModelOutput(parsed, input)
   if (!result) {
     return Response.json({ ok: false, error: 'invalid_json' }, { status: 400, headers })
   }
 
+  let externalOnly = false
+  if (shouldForceExternal(input, result)) {
+    const forced = await tryForcedExternal(input, baseUrl, apiKey, model)
+    if (forced) {
+      const merged = mergeForcedExternal(result, forced)
+      result = merged.result
+      externalOnly = merged.externalOnly
+    }
+  }
+
   const verified = await verifyExpansion(result, input, baseUrl, apiKey, model)
-  return Response.json({ ok: true, parentId: input.node.id, ...verified }, { headers })
+  return Response.json({
+    ok: true,
+    parentId: input.node.id,
+    ...verified,
+    ...(externalOnly ? { externalOnly: true } : {}),
+  }, { headers })
 }
 
 function buildTargetsSystemPrompt(): string {

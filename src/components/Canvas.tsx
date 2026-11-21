@@ -323,6 +323,7 @@ export default function Canvas() {
                     stopReason: res.stopReason,
                     lenses: res.lenses,
                     questions: res.questions,
+                    externalOnly: res.externalOnly ?? n.externalOnly,
                   }
                 : n,
             ),
@@ -414,6 +415,7 @@ export default function Canvas() {
                   stopReason: res.stopReason,
                   lenses: res.lenses,
                   questions: res.questions,
+                  externalOnly: res.externalOnly ?? n.externalOnly,
                 }
               : n,
           ),
@@ -915,16 +917,20 @@ export default function Canvas() {
 
   const handleExport = () => {
     if (!graph) return
-    downloadMarkdown(
-      planFilename(graph.target),
-      buildLearningPlanMarkdown(
-        graph,
-        mastery,
-        derived,
-        edgeChecks,
-        contradictionAcks,
-      ),
+    let markdown = buildLearningPlanMarkdown(
+      graph,
+      mastery,
+      derived,
+      edgeChecks,
+      contradictionAcks,
     )
+    if (goalNode?.externalOnly) {
+      markdown = markdown.replace(
+        '\n\n## 关键路径',
+        '\n\n> 目标由外部知识补全（原文未覆盖）\n\n## 关键路径',
+      )
+    }
+    downloadMarkdown(planFilename(graph.target), markdown)
   }
 
   const goalDeadEnd =
@@ -934,7 +940,8 @@ export default function Canvas() {
     DEAD_END_STATUSES.has(goalNode.status)
   const goalExpandFailed =
     expandError?.nodeId === 'goal' && graph.nodes.length === 1
-  const showRecovery = goalDeadEnd || goalExpandFailed
+  const showRecovery =
+    (goalDeadEnd || goalExpandFailed) && goalNode?.externalOnly !== true
   const recoveryReason = goalExpandFailed
     ? (expandError?.message ?? '')
     : (goalNode?.stopReason ??

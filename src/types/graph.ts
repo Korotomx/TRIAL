@@ -57,6 +57,8 @@ export interface GraphNode {
   stopReason?: string
   lenses?: Lens[]
   questions?: string[]
+  /** 目标由外部知识补全，原文未覆盖 */
+  externalOnly?: boolean
 }
 
 export interface GraphEdge {
