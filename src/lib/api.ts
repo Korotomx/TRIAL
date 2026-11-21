@@ -1,8 +1,10 @@
 import type {
   DecompositionStatus,
   ExternalSource,
+  FigureRef,
   GraphEdge,
   Lens,
+  MicroData,
   NodeType,
 } from '../types/graph'
 
@@ -52,6 +54,8 @@ export interface ExpandInput {
   allowExternal?: boolean
   externalUsed?: number
   externalDepth?: number
+  figureCaptions?: { id: string; caption: string }[]
+  focus?: string
 }
 
 export interface ExpandChild {
@@ -70,6 +74,8 @@ export interface ExpandChild {
   external?: boolean
   sourceNote?: string
   externalSources?: ExternalSource[]
+  illustrative?: boolean
+  micro?: MicroData
   verified?: boolean
   support?: 'unchecked'
   confidence: number
@@ -148,15 +154,35 @@ export function expandNode(input: ExpandInput): Promise<ExpandResponse> {
   return postJson<ExpandResponse>('/functions/v1/app/expand', input)
 }
 
+export interface FiguresResponse {
+  ok: true
+  arxivId: string
+  figures: FigureRef[]
+}
+
+export function fetchFigures(arxivUrl: string): Promise<FiguresResponse> {
+  return postJson<FiguresResponse>('/functions/v1/app/figures', { arxivUrl })
+}
+
 const ERROR_MESSAGES: Record<string, string> = {
-  service_not_configured: '服务尚未配置，暂时无法调用模型',
-  upstream_error: '模型服务暂时不可用，请稍后重试',
-  invalid_input: '输入不合法，请检查材料文本后重试',
-  invalid_json: '模型返回格式异常，请重试',
-  network_error: '网络请求失败或超时，请重试',
+  service_not_configured: 'Service is not configured; the model is unavailable.',
+  upstream_error: 'The model service is temporarily unavailable. Try again.',
+  invalid_input: 'Invalid input. Check the material and try again.',
+  invalid_json: 'The model returned malformed JSON. Try again.',
+  network_error: 'Network request failed or timed out. Try again.',
+  http_400: 'Request rejected by the server (HTTP 400).',
+  http_401: 'Invalid key or missing permission (HTTP 401).',
+  http_403: 'Request rejected — possibly Origin or permission (HTTP 403).',
+  http_404: 'Endpoint not found. Local dev does not host Functions; use the published site or the dev proxy (HTTP 404).',
+  http_413: 'Material is too large for the server limit (HTTP 413).',
+  http_429: 'Too many requests or out of quota (HTTP 429).',
+  http_500: 'Internal server error (HTTP 500).',
+  http_502: 'Upstream model failure (HTTP 502).',
+  http_503: 'Service is not configured or unavailable (HTTP 503).',
+  http_504: 'Model response timed out (HTTP 504).',
 }
 
 export function apiErrorMessage(err: unknown): string {
   const code = err instanceof ApiError ? err.code : 'unknown'
-  return ERROR_MESSAGES[code] ?? '请求失败，请重试'
+  return ERROR_MESSAGES[code] ?? 'Request failed. Try again.'
 }

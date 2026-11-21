@@ -209,12 +209,12 @@ const md = buildLearningPlanMarkdown(
   allChecks,
   {},
 )
-assert.ok(md.includes('## 推导链'), 'export has derivation section')
-assert.ok(md.includes('- [x] A → 目标G：A 是目标前提（原文）'), 'required step line')
-assert.ok(md.includes('- [x] C → 目标G：C 支持目标（外部知识）'), 'external source label')
-assert.ok(md.includes('## 争议与反驳'), 'export has contradiction section')
-assert.ok(md.includes('- [ ] D → 目标G：D 提出反驳（未确认）'), 'unacked contradiction')
-assert.ok(md.includes('## 直接懂了'), 'export has direct-known section')
+assert.ok(md.includes('## Derivation'), 'export has derivation section')
+assert.ok(md.includes('- [x] A → 目标G: A 是目标前提 (source)'), 'required step line')
+assert.ok(md.includes('- [x] C → 目标G: C 支持目标 (external)'), 'external source label')
+assert.ok(md.includes('## Contradictions'), 'export has contradiction section')
+assert.ok(md.includes('- [ ] D → 目标G: D 提出反驳 (not acknowledged)'), 'unacked contradiction')
+assert.ok(md.includes('## Marked understood directly'), 'export has direct-known section')
 assert.ok(md.includes('- D'), 'direct-known node listed')
 
 const acked = buildLearningPlanMarkdown(
@@ -224,7 +224,7 @@ const acked = buildLearningPlanMarkdown(
   allChecks,
   { ed: true },
 )
-assert.ok(acked.includes('- [x] D → 目标G：D 提出反驳（已确认）'), 'acked contradiction')
+assert.ok(acked.includes('- [x] D → 目标G: D 提出反驳 (acknowledged)'), 'acked contradiction')
 
 console.log(
   'derivation: eligibility/complete/topology/recompute/export checks passed',

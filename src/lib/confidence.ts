@@ -1,18 +1,18 @@
 import type { SourceSpan } from '../types/graph'
 
 export function evidenceLabel(source: SourceSpan | null | undefined): string {
-  if (!source) return '无原文（目标节点）'
+  if (!source) return 'no source (goal node)'
   switch (source.support) {
     case 'yes':
-      return '原文支持'
+      return 'verbatim source'
     case 'partial':
-      return '部分支持'
+      return 'partial support'
     case 'unchecked':
-      return '未核验'
+      return 'unverified'
     case 'no':
-      return '不支持'
+      return 'not supported'
     default:
-      return '示例或手工数据'
+      return 'example or manual data'
   }
 }
 
@@ -20,5 +20,5 @@ export function confidenceLine(
   confidence: number,
   source: SourceSpan | null | undefined,
 ): string {
-  return `置信度 ${Math.round(confidence * 100)}%（模型自评，${evidenceLabel(source)}）`
+  return `Confidence ${Math.round(confidence * 100)}% (model self-rating, ${evidenceLabel(source)})`
 }

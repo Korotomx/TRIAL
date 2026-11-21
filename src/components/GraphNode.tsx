@@ -3,22 +3,36 @@ import type { GraphNodeFlow } from '../graph/layout'
 import type { DecompositionStatus, NodeType } from '../types/graph'
 import { evidenceLabel } from '../lib/confidence'
 import { supportInfo } from './EvidenceDrawer'
+import MicroDiagram from './MicroDiagram'
 
 const typeBarColors: Partial<Record<NodeType, string>> = {
-  goal: '#8b5cf6',
-  concept: '#3b82f6',
-  claim: '#f97316',
-  evidence: '#22c55e',
+  goal: '#b57bff',
+  concept: '#e6c45a',
+  claim: '#c0553d',
+  evidence: '#9fbf73',
+}
+
+const typeLabels: Partial<Record<NodeType, string>> = {
+  goal: 'Goal',
+  concept: 'Concept',
+  claim: 'Claim',
+  evidence: 'Evidence',
+  skill: 'Skill',
+  definition: 'Definition',
+  example: 'Example',
+  counterexample: 'Counterexample',
+  question: 'Question',
+  external: 'External',
 }
 
 const statusBadgeLabels: Partial<Record<DecompositionStatus, string>> = {
-  atomic_definition: '定义',
-  atomic_fact: '事实',
-  atomic_skill: '技能',
-  ill_structured: '结构不良',
-  contested: '争议',
-  insufficient_source: '源不足',
-  unknown: '未知',
+  atomic_definition: 'Definition',
+  atomic_fact: 'Fact',
+  atomic_skill: 'Skill',
+  ill_structured: 'Ill-structured',
+  contested: 'Contested',
+  insufficient_source: 'No source',
+  unknown: 'Unknown',
 }
 
 const statusBadgeClasses: Partial<Record<DecompositionStatus, string>> = {
@@ -55,30 +69,33 @@ export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlo
     derived = false,
     directKnown = false,
     chainHighlight = false,
-    canFetchExpand = false,
     expanding = false,
-    onFetchExpand,
     onOpenEvidence,
-    canExplainExternal = false,
     onExplainExternal,
     onChangeTarget,
+    figures = [],
+    showMicroOverlay = false,
+    justExpanded = false,
   } = data as GraphNodeCardData
-  const barColor = typeBarColors[node.type] ?? '#7c8ba1'
+  const barColor = typeBarColors[node.type] ?? '#9b8a74'
   const isKnown = masteryState === 'known'
-  const showFetch = canFetchExpand && !isKnown
-  const showExplain =
-    canExplainExternal && !isKnown && !node.externalExplainError
   const externalRefCount = node.externalSources?.length ?? 0
 
   return (
     <div
       className={`fade-in relative flex h-24 w-[220px] flex-col rounded-lg border ${
+        justExpanded ? 'node-pulse' : ''
+      } ${
         node.external
           ? 'border-dashed border-info-400/60'
           : cardBorderClass(node.status)
       } ${
         node.status === 'unknown' ? 'bg-ink-900' : 'bg-ink-850'
-      } shadow-lg ${selected ? 'ring-2 ring-accent-400' : chainHighlight ? 'ring-1 ring-success-400/50' : ''} ${
+      } shadow-lg ${
+        node.type === 'goal'
+          ? 'ring-1 ring-accent-400/60 shadow-[4px_4px_0_rgba(0,0,0,0.45)]'
+          : ''
+      } ${selected ? 'ring-2 ring-accent-400' : chainHighlight ? 'ring-1 ring-success-400/50' : ''} ${
         directKnown ? 'opacity-60' : ''
       }`}
     >
@@ -94,16 +111,23 @@ export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlo
             e.stopPropagation()
             onOpenEvidence?.()
           }}
-          className={`badge absolute -top-2 left-4 z-10 whitespace-nowrap rounded-full px-1.5 text-[9px] leading-4 hover:brightness-125 after:absolute after:content-[''] after:-inset-1.5 md:after:hidden ${
+          className={`badge evidence-badge absolute -top-2 left-4 z-10 whitespace-nowrap px-1.5 text-[10px] leading-4 hover:brightness-125 after:absolute after:content-[''] after:-inset-1.5 md:after:hidden ${
             supportInfo(node.source.support).cls
           }`}
         >
-          证据
+          Evidence
         </button>
       )}
       {node.external && (
-        <span className="badge absolute -top-2 right-4 z-10 whitespace-nowrap rounded-full bg-info-400/15 px-1.5 text-[9px] leading-4 text-info-400">
-          外部知识
+        <span
+          className={`badge absolute -top-2 left-4 z-10 whitespace-nowrap rounded-full px-1.5 text-[9px] leading-4 ${
+            node.illustrative
+              ? 'bg-warning-400/15 text-warning-400'
+              : 'bg-info-400/15 text-info-400'
+          }`}
+          title={node.illustrative ? 'Illustrative example or numbers, not from the source' : 'External knowledge, not from the source'}
+        >
+          {node.illustrative ? 'External · illustrative' : 'External'}
         </span>
       )}
       {node.status !== 'structured' && (
@@ -122,7 +146,7 @@ export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlo
       )}
       {derived && (
         <span className="badge absolute -bottom-2 right-3 z-10 whitespace-nowrap rounded-full border border-success-400/40 bg-ink-800 px-1.5 text-[9px] leading-4 text-success-400">
-          推导完成
+          Derived
         </span>
       )}
       <Handle type="target" position={Position.Bottom} />
@@ -136,65 +160,41 @@ export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlo
         </p>
         <div className="mt-auto flex items-center justify-between gap-1">
           <span className="truncate text-[10px] text-mist-500">
+            <span className="text-mist-600">{typeLabels[node.type] ?? ''}</span>
             {node.external
               ? externalRefCount > 0
-                ? `参考 ${externalRefCount}`
+                ? ` · ${externalRefCount} refs`
                 : ''
-              : (node.source?.section ?? '')}
+              : node.source?.section
+                ? ` · ${node.source.section}`
+                : ''}
           </span>
           {directKnown && (
             <span className="shrink-0 text-[9px] leading-4 text-success-400">
-              直接懂了
+              Direct
             </span>
           )}
           <span
             className={`h-2 w-2 rounded-full ${confidenceDotClass(node.confidence)}`}
-            title={`模型自评 ${Math.round(node.confidence * 100)}% · ${
-              node.external ? '外部知识（未核验）' : evidenceLabel(node.source)
+            title={`Model self-rating ${Math.round(node.confidence * 100)}% · ${
+              node.external ? 'external knowledge (unverified)' : evidenceLabel(node.source)
             }`}
           />
         </div>
       </div>
       <Handle type="source" position={Position.Top} />
-      {(showFetch || showExplain) && (
-        <div className="absolute -bottom-3 left-1/2 z-10 flex gap-1.5 [transform:translateX(-50%)]">
-          {showFetch && (
-            <button
-              type="button"
-              disabled={expanding}
-              onClick={(e) => {
-                e.stopPropagation()
-                onFetchExpand?.()
-              }}
-              className="btn relative h-auto whitespace-nowrap rounded-full border-accent-600 bg-ink-800 px-2 py-0.5 text-[10px] leading-4 text-accent-400 hover:bg-ink-700 after:absolute after:content-[''] after:-inset-1.5 md:after:hidden"
-            >
-              {expanding ? '展开中…' : '还不懂，拆一层'}
-            </button>
-          )}
-          {showExplain && (
-            <button
-              type="button"
-              disabled={expanding}
-              onClick={(e) => {
-                e.stopPropagation()
-                onExplainExternal?.()
-              }}
-              className="btn relative h-auto whitespace-nowrap rounded-full border-info-400/60 bg-ink-800 px-2 py-0.5 text-[10px] leading-4 text-info-400 hover:bg-ink-700 after:absolute after:content-[''] after:-inset-1.5 md:after:hidden"
-            >
-              {expanding ? '正在补外部解释…（约 10–20 秒）' : '还不懂，补外部解释'}
-            </button>
-          )}
-        </div>
-      )}
-      {showExplain && expanding && (
-        <div className="absolute left-1/2 top-full z-10 mt-3 w-max max-w-[220px] -translate-x-1/2 rounded-md border border-info-400/50 bg-ink-800 px-2 py-1 text-[10px] leading-4 text-info-400 shadow-lg">
-          正在补外部解释…（约 10–20 秒）
+      {showMicroOverlay && node.micro && (
+        <div
+          className="absolute left-1/2 top-full z-30 mt-4 w-[280px] -translate-x-1/2 rounded-xl border border-ink-700 bg-ink-900/95 p-3 shadow-2xl backdrop-blur"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <MicroDiagram node={node} figures={figures} compact />
         </div>
       )}
       {node.externalExplainError && (
         <div className="absolute left-1/2 top-full z-20 mt-2 w-[220px] -translate-x-1/2 rounded-md border border-danger-400/50 bg-ink-800 p-2 text-[10px] leading-4 text-mist-300 shadow-lg">
           <p className="text-danger-400">
-            模型这次没补出解释：{node.externalExplainError}
+            No external explanation this time: {node.externalExplainError}
           </p>
           <div className="mt-1.5 flex gap-1">
             <button
@@ -206,7 +206,7 @@ export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlo
               }}
               className="btn h-6 flex-1 rounded px-1.5 text-[10px] leading-4"
             >
-              重试
+              Retry
             </button>
             <button
               type="button"
@@ -216,7 +216,7 @@ export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlo
               }}
               className="btn h-6 flex-1 rounded px-1.5 text-[10px] leading-4"
             >
-              换目标 / 自定义目标
+              Change goal
             </button>
           </div>
         </div>

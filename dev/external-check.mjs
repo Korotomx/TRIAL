@@ -488,6 +488,19 @@ const secondEdge = {
   console.log('r4.7 a) atomic_skill forced example + exemplifies edge + 2000-char context ✓')
 }
 
+// r4.7a) 外部数值示例未显式标 illustrative → 服务端自动标 true
+{
+  const data = await expand({
+    status: 'structured',
+    children: [externalChild({ oneLine: '示例：取 α=0.5、输入 2.0，手算一次更新' })],
+    edges: [requiresEdge],
+  })
+  assert.equal(data.children.length, 1)
+  assert.equal(data.children[0].illustrative, true)
+  assert.equal(data.children[0].external, true)
+  console.log('r4.7a) numeric external example auto-marked illustrative ✓')
+}
+
 // r4.7 b) forced 返回空 → externalFallback=empty，保留首次结果
 {
   const data = await expand(emptyInsufficient, {

@@ -45,7 +45,7 @@ export default function ExpandableText({
           onClick={() => setExpanded((v) => !v)}
           className="btn btn-ghost mt-1 h-10 px-2 text-xs text-accent-400 md:h-7"
         >
-          {expanded ? '收起' : '展开'}
+          {expanded ? 'Collapse' : 'Expand'}
         </button>
       )}
     </div>

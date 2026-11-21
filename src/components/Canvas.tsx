@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Background,
   Controls,
@@ -25,6 +25,7 @@ import type {
 import {
   apiErrorMessage,
   expandNode,
+  fetchFigures,
   type TargetCandidate,
 } from '../lib/api'
 import { defaultPaperText } from '../lib/paperText'
@@ -50,7 +51,8 @@ import GraphNodeCard from './GraphNode'
 import RoutedEdge from './RoutedEdge'
 import Inspector from './Inspector'
 import DerivationPanel from './DerivationPanel'
-import EvidenceDrawer from './EvidenceDrawer'
+import EvidenceDrawer, { EvidencePopover } from './EvidenceDrawer'
+import NodeActionMenu from './NodeActionMenu'
 import DetailBar from './DetailBar'
 import TargetPicker from './TargetPicker'
 
@@ -68,11 +70,11 @@ const DEAD_END_STATUSES: ReadonlySet<DecompositionStatus> = new Set([
 ])
 
 const DEAD_END_REASONS: Partial<Record<DecompositionStatus, string>> = {
-  atomic_definition: '这是一个定义/术语，再拆只会变成同义反复',
-  atomic_fact: '这是一个单一事实，没有可拆的前置逻辑',
-  atomic_skill: '这是一个单一操作，按步骤练即可',
-  unknown: '找不到可靠依据，先不强行拆',
-  insufficient_source: '当前材料没有覆盖这个目标',
+  atomic_definition: 'A definition or term. Splitting it further would only restate it.',
+  atomic_fact: 'A single fact with no prerequisite structure to split.',
+  atomic_skill: 'A single operation. Practice the steps rather than split it.',
+  unknown: 'No reliable basis found; not forcing a split.',
+  insufficient_source: 'The material does not cover this goal.',
 }
 
 function buildGoalNode(candidate: TargetCandidate): GraphNode {
@@ -81,7 +83,7 @@ function buildGoalNode(candidate: TargetCandidate): GraphNode {
     type: 'goal',
     title: candidate.title,
     oneLine: candidate.gloss,
-    whyNeeded: '这是整张图的落脚点',
+    whyNeeded: 'This is the anchor of the graph.',
     source: null,
     status: 'structured',
     confidence: candidate.confidence,
@@ -100,6 +102,48 @@ function hasExternalChild(graph: GraphData, id: string): boolean {
       e.to === id &&
       graph.nodes.some((n) => n.id === e.from && n.external === true),
   )
+}
+
+const SUBTREE_EDGE_TYPES = new Set([
+  'requires',
+  'supports',
+  'exemplifies',
+  'defines',
+  'assumes',
+  'derives',
+])
+
+interface Subtree {
+  nodeIds: Set<string>
+  edgeIds: Set<string>
+  edgeDepth: Map<string, number>
+}
+
+/** Walk incoming prerequisite edges from a node to cover every descendant. */
+function collectSubtree(graph: GraphData, rootId: string): Subtree {
+  const nodeIds = new Set<string>([rootId])
+  const edgeIds = new Set<string>()
+  const edgeDepth = new Map<string, number>()
+  const depth = new Map<string, number>([[rootId, 0]])
+  const queue: string[] = [rootId]
+
+  while (queue.length > 0) {
+    const current = queue.shift() as string
+    const currentDepth = depth.get(current) ?? 0
+    for (const edge of graph.edges) {
+      if (edge.to !== current) continue
+      if (!SUBTREE_EDGE_TYPES.has(edge.type)) continue
+      edgeIds.add(edge.id)
+      if (!edgeDepth.has(edge.id)) edgeDepth.set(edge.id, currentDepth + 1)
+      if (!nodeIds.has(edge.from)) {
+        nodeIds.add(edge.from)
+        depth.set(edge.from, currentDepth + 1)
+        queue.push(edge.from)
+      }
+    }
+  }
+
+  return { nodeIds, edgeIds, edgeDepth }
 }
 
 interface ExpandOutcome {
@@ -136,6 +180,11 @@ export default function Canvas() {
   const [toast, setToast] = useState<{ key: number; message: string } | null>(
     null,
   )
+  const [microOverlayId, setMicroOverlayId] = useState<string | null>(null)
+  const microTimerRef = useRef<number | null>(null)
+  const [justExpandedId, setJustExpandedId] = useState<string | null>(null)
+  const justExpandedTimerRef = useRef<number | null>(null)
+  const [focusAfterLayout, setFocusAfterLayout] = useState<string[] | null>(null)
   const [initialStage, setInitialStage] = useState<'goal' | 'child' | null>(
     null,
   )
@@ -144,10 +193,20 @@ export default function Canvas() {
   const initialRunningRef = useRef(false)
   const suppressSaveRef = useRef<string | null>(null)
 
+  useEffect(() => {
+    return () => {
+      if (microTimerRef.current !== null) window.clearTimeout(microTimerRef.current)
+      if (justExpandedTimerRef.current !== null) window.clearTimeout(justExpandedTimerRef.current)
+    }
+  }, [])
+
   const [allNodes, setAllNodes] = useState<GraphNodeFlow[]>([])
   const [allEdges, setAllEdges] = useState<Edge[]>([])
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
   const [evidenceNodeId, setEvidenceNodeId] = useState<string | null>(null)
+  const [evidencePos, setEvidencePos] = useState<{ left: number; top: number } | null>(null)
+  const [nodeMenu, setNodeMenu] = useState<{ nodeId: string; x: number; y: number } | null>(null)
+  const canvasWrapRef = useRef<HTMLDivElement | null>(null)
   const [onlyMainline, setOnlyMainline] = useState(false)
   const [strictSource, setStrictSource] = useState(false)
   const [mastery, setMastery] = useState<Record<string, MasteryState>>({})
@@ -196,7 +255,22 @@ export default function Canvas() {
       if (cancelled) return
       setAllNodes(result.nodes)
       setAllEdges(result.edges)
-      requestAnimationFrame(() => rfInstance.current?.fitView())
+      const focusIds = focusAfterLayout
+      requestAnimationFrame(() => {
+        if (focusIds && focusIds.length > 0) {
+          const focusNodes = result.nodes.filter((n) => focusIds.includes(n.id))
+          rfInstance.current?.fitView({
+            nodes: focusNodes,
+            duration: 300,
+            padding: 0.55,
+            minZoom: 0.9,
+            maxZoom: 1.2,
+          })
+          setFocusAfterLayout(null)
+        } else {
+          rfInstance.current?.fitView({ padding: 0.22, minZoom: 0.82, maxZoom: 1.1 })
+        }
+      })
     })
     return () => {
       cancelled = true
@@ -229,6 +303,34 @@ export default function Canvas() {
       Object.fromEntries(stateFixtureGraph.nodes.map((n) => [n.id, n.mastery])),
     )
   }, [])
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    const select = params.get('select')
+    if (select) setSelectedNodeId(select)
+    const evidence = params.get('evidence')
+    if (evidence) setEvidenceNodeId(evidence)
+    const menu = params.get('menu')
+    if (!menu) return
+    const find = () => {
+      const wrap = canvasWrapRef.current
+      if (!wrap) return
+      const el = wrap.querySelector<HTMLElement>(
+        `.react-flow__node[data-id="${menu}"]`,
+      )
+      if (!el) return
+      const wr = wrap.getBoundingClientRect()
+      const nr = el.getBoundingClientRect()
+      const x = Math.max(
+        8,
+        Math.min(nr.right - wr.left + 12, wr.width - 328),
+      )
+      const y = Math.max(8, Math.min(nr.top - wr.top, wr.height - 308))
+      setNodeMenu({ nodeId: menu, x, y })
+    }
+    const timer = window.setTimeout(find, 450)
+    return () => window.clearTimeout(timer)
+  }, [graph])
 
   useEffect(() => {
     if (!graph) return
@@ -291,6 +393,7 @@ export default function Canvas() {
     id: string,
     paperTextForCall: string,
     lensOverride?: Lens,
+    focus?: string,
   ): Promise<ExpandOutcome> => {
     const parent = g.nodes.find((n) => n.id === id)
     if (!parent) throw new Error('node_not_found')
@@ -300,7 +403,9 @@ export default function Canvas() {
           id: parent.id,
           title: parent.title,
           oneLine: parent.oneLine,
-          whyNeeded: parent.whyNeeded,
+          whyNeeded: focus
+            ? `${parent.whyNeeded} Learner focus: ${focus}`
+            : parent.whyNeeded,
           type: parent.type,
           status: parent.status,
         },
@@ -310,6 +415,8 @@ export default function Canvas() {
         allowExternal: !strictSource,
         externalUsed: g.nodes.filter((n) => n.external).length,
         externalDepth: parent.externalDepth ?? 0,
+        figureCaptions: (g.figures ?? []).map((f) => ({ id: f.id, caption: f.caption })),
+        focus,
       })
 
       if (res.children.length === 0) {
@@ -360,6 +467,7 @@ export default function Canvas() {
           confidence: child.confidence,
           mastery: 'unknown' as const,
           childrenLoaded: false,
+          ...(child.micro ? { micro: child.micro } : {}),
         }
         const newNode: GraphNode = child.external
           ? {
@@ -369,6 +477,7 @@ export default function Canvas() {
               sourceNote: child.sourceNote,
               externalSources: child.externalSources ?? [],
               externalDepth: (parent.externalDepth ?? 0) + 1,
+              illustrative: child.illustrative === true,
             }
           : {
               ...baseNode,
@@ -446,6 +555,24 @@ export default function Canvas() {
   ) => {
     setGraph(outcome.graph)
     setMastery(outcome.mastery)
+    const firstMicro = outcome.added.find((n) => n.micro)
+    if (firstMicro) {
+      setMicroOverlayId(firstMicro.id)
+      if (microTimerRef.current !== null) window.clearTimeout(microTimerRef.current)
+      microTimerRef.current = window.setTimeout(() => {
+        setMicroOverlayId(null)
+        microTimerRef.current = null
+      }, 1800)
+    }
+    setJustExpandedId(nodeId)
+    if (justExpandedTimerRef.current !== null) window.clearTimeout(justExpandedTimerRef.current)
+    justExpandedTimerRef.current = window.setTimeout(() => {
+      setJustExpandedId(null)
+      justExpandedTimerRef.current = null
+    }, 700)
+    if (outcome.added.length > 0) {
+      setFocusAfterLayout(outcome.added.map((n) => n.id))
+    }
     if (silent) return
     const explainFailed =
       externalExplain &&
@@ -454,25 +581,32 @@ export default function Canvas() {
       if (outcome.status === 'structured' && !explainFailed) {
         setEmptyExpandIds((prev) => new Set(prev).add(nodeId))
       }
-      showToast(explainFailed ? '模型这次没补出解释' : '这次没拆出前置')
+      showToast(explainFailed ? 'No external explanation this time' : 'No prerequisites found')
     } else {
-      showToast(`本次展开 +${outcome.added.length} 前置`)
+      showToast(`Added ${outcome.added.length} prerequisite${outcome.added.length === 1 ? '' : 's'}`)
     }
   }
 
-  const handleExpandNode = async (id: string, lensOverride?: Lens) => {
+  const handleExpandNode = async (
+    id: string,
+    lensOverride?: Lens,
+    focus?: string,
+  ) => {
     if (!graph || graphMode !== 'live') return
     if (inflightRef.current || expandingId) return
     const parent = graph.nodes.find((n) => n.id === id)
     if (!parent) return
     if (parent.external) return
+    const targeted = focus?.trim() || undefined
     const refining =
       lensOverride !== undefined && parent.status === 'ill_structured'
     const externalExplain =
+      !targeted &&
       !strictSource &&
       DEAD_END_STATUSES.has(parent.status) &&
       !hasExternalChild(graph, parent.id)
     if (
+      !targeted &&
       !refining &&
       !externalExplain &&
       (parent.childrenLoaded || parent.status !== 'structured')
@@ -502,6 +636,7 @@ export default function Canvas() {
         id,
         paperTextRef.current,
         lensOverride,
+        targeted,
       )
       let nextGraph = outcome.graph
       if (externalExplain) {
@@ -509,7 +644,7 @@ export default function Canvas() {
           outcome.childrenCount === 0 || outcome.externalFallback === 'empty'
         const stopReason = nextGraph.nodes.find((n) => n.id === id)?.stopReason
         const errorMessage = failed
-          ? stopReason || '模型没有返回可用的外部解释'
+          ? stopReason || 'The model did not return a usable external explanation.'
           : undefined
         nextGraph = {
           ...nextGraph,
@@ -559,7 +694,7 @@ export default function Canvas() {
 
       const candidates = goalOutcome.added.filter((n) => !n.external)
       if (candidates.length === 0) {
-        showToast('第 3 层没拆出来，可点节点重试')
+        showToast('Layer 3 did not resolve. Click a node to retry.')
         return
       }
 
@@ -587,12 +722,12 @@ export default function Canvas() {
         }
       }
       if (!thirdLayerOk) {
-        showToast('第 3 层没拆出来，可点节点重试')
+        showToast('Layer 3 did not resolve. Click a node to retry.')
       }
     } catch (err) {
       setExpandError({ nodeId: currentId, message: apiErrorMessage(err) })
       if (currentId !== 'goal') {
-        showToast('第 3 层没拆出来，可点节点重试')
+        showToast('Layer 3 did not resolve. Click a node to retry.')
       }
     } finally {
       initialRunningRef.current = false
@@ -605,7 +740,7 @@ export default function Canvas() {
   const handleRefineLens = (id: string, lens: Lens) => {
     setRefineLens((prev) => ({ ...prev, [id]: lens }))
     if (graphMode !== 'live') {
-      showToast('示例模式：正式流程会按该 lens 重新请求')
+      showToast('Example mode: the live flow would retry with this lens')
       return
     }
     void handleExpandNode(id, lens)
@@ -622,6 +757,7 @@ export default function Canvas() {
     text: string,
     candidates: TargetCandidate[],
     index: number,
+    arxivUrl?: string,
   ) => {
     const goal = buildGoalNode(target)
     const nextGraph: GraphData = {
@@ -629,6 +765,7 @@ export default function Canvas() {
       edges: [],
       target: target.title,
       lens: target.lens,
+      figures: [],
     }
     setGraphMode('live')
     setTargetCandidates(candidates)
@@ -650,7 +787,27 @@ export default function Canvas() {
     setEmptyExpandIds(new Set())
     setRefineLens({})
     setToast(null)
-    void runInitialExpansion(nextGraph, text)
+
+    const start = async () => {
+      let initialGraph = nextGraph
+      if (arxivUrl?.trim()) {
+        showToast('Fetching arXiv figures…')
+        try {
+          const result = await fetchFigures(arxivUrl.trim())
+          if (result.figures.length > 0) {
+            initialGraph = { ...nextGraph, figures: result.figures }
+            setGraph(initialGraph)
+            showToast(`Fetched ${result.figures.length} figure${result.figures.length === 1 ? '' : 's'}`)
+          } else {
+            showToast('No figures found. Using model-generated diagrams.')
+          }
+        } catch {
+          showToast('Figure fetch failed. Using model-generated diagrams.')
+        }
+      }
+      void runInitialExpansion(initialGraph, text)
+    }
+    void start()
   }
 
   const handleSwitchCandidate = (candidate: TargetCandidate, index: number) => {
@@ -661,6 +818,7 @@ export default function Canvas() {
       edges: [],
       target: candidate.title,
       lens: candidate.lens,
+      figures: graph?.figures ?? [],
     }
     setSelectedCandidateIndex(index)
     setGraph(nextGraph)
@@ -763,6 +921,57 @@ export default function Canvas() {
     setToast(null)
   }
 
+  const updateEvidencePos = useCallback(() => {
+    if (!evidenceNodeId) {
+      setEvidencePos(null)
+      return
+    }
+    const wrap = canvasWrapRef.current
+    if (!wrap) return
+    const el = wrap.querySelector<HTMLElement>(
+      `.react-flow__node[data-id="${evidenceNodeId}"]`,
+    )
+    if (!el) return
+    const wr = wrap.getBoundingClientRect()
+    const nr = el.getBoundingClientRect()
+    const POP_W = 360
+    const GAP = 12
+    const PAD = 10
+    let left = nr.right - wr.left + GAP
+    if (left + POP_W > wr.width - PAD) {
+      left = nr.left - wr.left - POP_W - GAP
+    }
+    left = Math.max(PAD, Math.min(left, wr.width - POP_W - PAD))
+    const maxTop = Math.max(PAD, wr.height - 500 - PAD)
+    const top = Math.max(PAD, Math.min(nr.top - wr.top, maxTop))
+    setEvidencePos({ left, top })
+  }, [evidenceNodeId])
+
+  useEffect(() => {
+    if (!evidenceNodeId) {
+      setEvidencePos(null)
+      return
+    }
+    const update = () => updateEvidencePos()
+    update()
+    const first = window.setTimeout(update, 80)
+    const second = window.setTimeout(update, 380)
+    window.addEventListener('resize', update)
+    return () => {
+      window.clearTimeout(first)
+      window.clearTimeout(second)
+      window.removeEventListener('resize', update)
+    }
+  }, [evidenceNodeId, updateEvidencePos])
+
+  const selectedSubtree = useMemo(
+    () =>
+      graph && selectedNodeId
+        ? collectSubtree(graph, selectedNodeId)
+        : null,
+    [graph, selectedNodeId],
+  )
+
   if (!graph) {
     return (
       <TargetPicker
@@ -787,6 +996,27 @@ export default function Canvas() {
     DEAD_END_STATUSES.has(node.status) &&
     !hasExternalChild(graph, node.id)
 
+  const openNodeMenu = (
+    clientX: number,
+    clientY: number,
+    nodeId: string,
+  ) => {
+    const wrap = canvasWrapRef.current
+    if (!wrap) return
+    const r = wrap.getBoundingClientRect()
+    const W = 320
+    const H = 300
+    const x = Math.max(
+      8,
+      Math.min(clientX - r.left + 12, r.width - W - 8),
+    )
+    const y = Math.max(
+      8,
+      Math.min(clientY - r.top + 12, r.height - H - 8),
+    )
+    setNodeMenu({ nodeId, x, y })
+  }
+
   const selectedNode =
     graph.nodes.find((n) => n.id === selectedNodeId) ?? null
   const goalNode = graph.nodes.find((n) => n.id === 'goal') ?? null
@@ -808,11 +1038,16 @@ export default function Canvas() {
   const displayNodes: GraphNodeFlow[] = allNodes
     .filter((n) => visibleIds.has(n.id))
     .map((n) => {
+      const inSubtree = selectedSubtree?.nodeIds.has(n.id) ?? false
+      const subtreeHasDescendants =
+        (selectedSubtree?.nodeIds.size ?? 0) > 1
       const dimmed = focusEdge
         ? !focusNodeIds.has(n.id)
         : goalDerived
           ? !chainNodeIds.has(n.id)
-          : false
+          : selectedSubtree && subtreeHasDescendants
+            ? !inSubtree
+            : false
       const data: GraphNodeFlow['data'] & { onChangeTarget: () => void } = {
         ...n.data,
         masteryState: mastery[n.id],
@@ -820,7 +1055,9 @@ export default function Canvas() {
         directKnown: mastery[n.id] === 'known' && derived[n.id] !== true,
         chainHighlight: focusEdge
           ? focusNodeIds.has(n.id)
-          : goalDerived && chainNodeIds.has(n.id),
+          : goalDerived
+            ? chainNodeIds.has(n.id)
+            : inSubtree,
         canFetchExpand: canFetchExpandFor(n.data.node),
         expanding: expandingId === n.id,
         onFetchExpand: () => void handleExpandNode(n.id),
@@ -828,6 +1065,9 @@ export default function Canvas() {
         canExplainExternal: canExplainExternalFor(n.data.node),
         onExplainExternal: () => void handleExpandNode(n.id),
         onChangeTarget: handleBackToPicker,
+        figures: graph.figures ?? [],
+        showMicroOverlay: microOverlayId === n.id,
+        justExpanded: justExpandedId === n.id,
       }
       return {
         ...n,
@@ -836,41 +1076,61 @@ export default function Canvas() {
         data,
       }
     })
-  const displayEdges = allEdges
+  const displayEdges: Edge[] = allEdges
     .filter((e) => visibleIds.has(e.source) && visibleIds.has(e.target))
     .map((e) => {
+      const inSubtree = selectedSubtree?.edgeIds.has(e.id) ?? false
+      const touchesSelected =
+        selectedNodeId !== null &&
+        (e.source === selectedNodeId || e.target === selectedNodeId)
+      const active = focusEdge
+        ? e.id === focusEdge.id
+        : goalDerived
+          ? chainEdgeIds.has(e.id)
+          : selectedSubtree
+            ? inSubtree ||
+              (selectedSubtree.edgeIds.size === 0 && touchesSelected)
+            : touchesSelected
+      const flow: 'active' | 'slow' = active ? 'active' : 'slow'
+      const flowDepth =
+        active && selectedSubtree
+          ? selectedSubtree.edgeDepth.get(e.id)
+          : undefined
+      const data = { ...(e.data ?? {}), flow, flowDepth }
       if (focusEdge) {
         if (e.id === focusEdge.id) {
           return {
             ...e,
+            data,
             zIndex: 5,
             style: {
               ...e.style,
-              stroke: '#a78bfa',
+              stroke: '#e8b69c',
               strokeWidth: 2.5,
               strokeDasharray: undefined,
               opacity: 1,
             },
           }
         }
-        return { ...e, style: { ...e.style, opacity: 0.12 } }
+        return { ...e, data, style: { ...e.style, opacity: 0.12 } }
       }
       if (goalDerived) {
         if (chainEdgeIds.has(e.id)) {
           return {
             ...e,
+            data,
             zIndex: 4,
             style: {
               ...e.style,
-              stroke: '#22c55e',
+              stroke: '#9fbf73',
               strokeWidth: 2,
               opacity: 1,
             },
           }
         }
-        return { ...e, style: { ...e.style, opacity: 0.2 } }
+        return { ...e, data, style: { ...e.style, opacity: 0.2 } }
       }
-      return e
+      return { ...e, data }
     })
 
   const pushHistory = () =>
@@ -970,8 +1230,8 @@ export default function Canvas() {
     )
     if (goalNode?.externalOnly) {
       markdown = markdown.replace(
-        '\n\n## 关键路径',
-        '\n\n> 目标由外部知识补全（原文未覆盖）\n\n## 关键路径',
+        '\n\n## Critical path',
+        '\n\n> Goal completed with external knowledge (the source does not cover it)\n\n## Critical path',
       )
     }
     downloadMarkdown(planFilename(graph.target), markdown)
@@ -1011,14 +1271,14 @@ export default function Canvas() {
       {goalDerived && (
         <div className="rounded-xl border border-success-400/40 bg-success-400/10 p-3">
           <p className="text-sm font-medium leading-5 text-success-400">
-            目标达成：{graph.target}
+            Goal reached: {graph.target}
           </p>
           <p className="mt-1 text-xs leading-5 text-mist-300">
-            完整推导链已在画布高亮，可在「推导链」面板查看。
+            The full derivation is highlighted on the canvas. Open the Derivation tab to review it.
           </p>
           {unackedContradictions > 0 && (
             <p className="mt-1 text-xs text-warning-400">
-              有 {unackedContradictions} 条反驳未确认（不阻塞推导）
+              {unackedContradictions} contradiction{unackedContradictions === 1 ? '' : 's'} not acknowledged (does not block derivation)
             </p>
           )}
         </div>
@@ -1027,15 +1287,15 @@ export default function Canvas() {
         <div className="rounded-xl border border-warning-400/40 bg-warning-400/10 p-4">
           <p className="text-sm font-medium leading-5 text-warning-400">
             {goalExpandFailed
-              ? '这次没拆出来'
-              : `这个目标拆不出先修：${recoveryReason}`}
+              ? 'Could not decompose this run'
+              : `This goal has no prerequisite split: ${recoveryReason}`}
           </p>
           {goalExpandFailed && recoveryReason && (
             <p className="mt-1 text-xs text-mist-500">{recoveryReason}</p>
           )}
           {isAtomicGoalDeadEnd && !hasDecomposableOther && (
             <p className="mt-2 text-xs leading-5 text-mist-300">
-              换一份材料或自定义目标。
+              Try a different material or write a custom goal.
             </p>
           )}
           <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -1046,11 +1306,11 @@ export default function Canvas() {
                 onClick={() => handleRetryExpand('goal')}
                 className="btn btn-sm btn-danger h-10 md:h-7"
               >
-                重试
+                Retry
               </button>
             )}
             {orderedOtherCandidates.length > 0 && (
-              <span className="text-xs text-mist-500">换个目标：</span>
+              <span className="text-xs text-mist-500">Try another goal:</span>
             )}
             {orderedOtherCandidates.map(({ candidate, index }) => (
               <button
@@ -1070,7 +1330,7 @@ export default function Canvas() {
                 onClick={handleBackToPicker}
                 className="btn btn-sm btn-secondary ml-auto h-10 md:h-7"
               >
-                自定义目标
+                Custom goal
               </button>
             )}
             <button
@@ -1081,7 +1341,7 @@ export default function Canvas() {
                 isAtomicGoalDeadEnd && !hasDecomposableOther ? '' : 'ml-auto'
               }`}
             >
-              返回目标选择
+              Back to goal selection
             </button>
           </div>
         </div>
@@ -1089,33 +1349,57 @@ export default function Canvas() {
       {(expandingId || initialStage) && (
         <div className="rounded-lg border border-ink-700 bg-ink-900/60 px-4 py-2 text-sm text-mist-300">
           {initialStage === 'child'
-            ? '正在拆第 2 层…'
+            ? 'Building layer 2…'
             : initialStage === 'goal'
-              ? '正在展开目标…'
-              : '正在展开前置…'}
+              ? 'Expanding the goal…'
+              : 'Expanding prerequisites…'}
         </div>
       )}
       {expandError && !goalExpandFailed && (
         <div className="flex items-center justify-between gap-3 rounded-lg border border-danger-400/40 bg-danger-400/10 px-4 py-2 text-sm text-danger-400">
-          <span>展开失败：{expandError.message}</span>
+          <span>Expansion failed: {expandError.message}</span>
           <button
             type="button"
             onClick={() => handleRetryExpand(expandError.nodeId)}
             disabled={expandingId !== null}
             className="btn btn-sm btn-danger h-10 shrink-0 md:h-7"
           >
-            重试
+            Retry
           </button>
         </div>
       )}
-      <div className="flex min-h-0 flex-1 flex-col gap-3 md:flex-row md:gap-4">
-        <div className="dark relative min-h-0 min-w-0 flex-1 overflow-hidden rounded-xl border border-ink-800 bg-ink-950">
+      <div ref={canvasWrapRef} className="relative min-h-0 flex-1">
+        <div className="dark absolute inset-0 overflow-hidden rounded-xl border border-ink-800 bg-ink-950">
+          <div
+            className="pointer-events-none absolute inset-0 z-0 bg-[radial-gradient(ellipse_70%_50%_at_50%_10%,rgb(232_182_156_/_0.05),transparent_70%)]"
+            aria-hidden="true"
+          />
           <p className="pointer-events-none absolute left-3 top-3 z-10 text-[11px] text-mist-500 md:hidden">
-            双指缩放 · 拖动平移
+Pinch to zoom · drag to pan
           </p>
+          {graph && (
+            <div className="pointer-events-auto absolute left-3 top-3 z-20 hidden max-w-[62%] items-center gap-2 rounded-full border border-ink-700 bg-ink-900/85 px-3 py-1.5 shadow-lg backdrop-blur md:flex">
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent-400" />
+              <span className="truncate text-xs text-mist-200" title={graph.target}>
+                {graph.target}
+              </span>
+              <span className="badge badge-neutral shrink-0">{graph.lens}</span>
+            </div>
+          )}
+          <div className="pointer-events-none absolute right-3 top-3 z-20 hidden items-center gap-3 rounded-full border border-ink-700 bg-ink-900/80 px-3 py-1.5 text-[10px] text-mist-500 backdrop-blur md:flex">
+            <span className="flex items-center gap-1.5">
+              <span className="inline-block h-px w-5 bg-mist-500" /> Required
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="inline-block h-px w-5 border-t border-dashed border-mist-500" /> Evidence
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="inline-block h-px w-5 border-t border-dotted border-danger-400" /> Contradiction
+            </span>
+          </div>
           {allNodes.length === 0 ? (
             <div className="flex h-full items-center justify-center">
-              <p className="text-sm text-mist-500">布局计算中…</p>
+              <p className="text-sm text-mist-500">Laying out the graph…</p>
             </div>
           ) : (
             <ReactFlow
@@ -1124,23 +1408,50 @@ export default function Canvas() {
               nodeTypes={nodeTypes}
               edgeTypes={edgeTypes}
               fitView
+              fitViewOptions={{ padding: 0.22, minZoom: 0.82, maxZoom: 1.1 }}
               onInit={(instance) => {
                 rfInstance.current = instance
-                requestAnimationFrame(() => instance.fitView())
+                requestAnimationFrame(() =>
+                  instance.fitView({ padding: 0.22, minZoom: 0.82, maxZoom: 1.1 }),
+                )
               }}
-              onNodeClick={(_, node) => {
+              onNodeClick={(event, node) => {
                 setSelectedNodeId(node.data.node.id)
                 setPanelTab('inspector')
                 setFocusEdgeId(null)
+                setEvidenceNodeId(null)
+                openNodeMenu(
+                  event.clientX,
+                  event.clientY,
+                  node.data.node.id,
+                )
               }}
+              onNodeContextMenu={(event, node) => {
+                event.preventDefault()
+                setSelectedNodeId(node.data.node.id)
+                setPanelTab('inspector')
+                setFocusEdgeId(null)
+                setEvidenceNodeId(null)
+                openNodeMenu(
+                  event.clientX,
+                  event.clientY,
+                  node.data.node.id,
+                )
+              }}
+              onMoveStart={() => setNodeMenu(null)}
               onPaneClick={() => {
                 setSelectedNodeId(null)
                 setPanelTab('inspector')
                 setFocusEdgeId(null)
+                setEvidenceNodeId(null)
+                setNodeMenu(null)
+              }}
+              onMove={() => {
+                if (evidenceNodeId) updateEvidencePos()
               }}
               minZoom={0.2}
             >
-              <Background gap={24} color="#1F2A3D" />
+              <Background gap={20} color="#2b251d" />
               <Controls />
               <MiniMap pannable zoomable className="hidden md:block" />
             </ReactFlow>
@@ -1158,6 +1469,7 @@ export default function Canvas() {
             onClose={() => setEvidenceNodeId(null)}
           />
         </div>
+        {(selectedNode || panelTab === 'derivation') && (
         <Inspector
           node={selectedNode}
           graph={graph}
@@ -1206,7 +1518,67 @@ export default function Canvas() {
             selectedNode && void handleExpandNode(selectedNode.id)
           }
           onChangeTarget={handleBackToPicker}
+          onSetMicro={(nodeId, micro) =>
+            setGraph((current) =>
+              current
+                ? {
+                    ...current,
+                    nodes: current.nodes.map((n) =>
+                      n.id === nodeId ? { ...n, micro } : n,
+                    ),
+                  }
+                : current,
+            )
+          }
         />
+        )}
+        {evidencePos && (
+            <EvidencePopover
+              node={graph.nodes.find((n) => n.id === evidenceNodeId) ?? null}
+              left={evidencePos.left}
+              top={evidencePos.top}
+              onClose={() => setEvidenceNodeId(null)}
+            />
+          )}
+
+        {nodeMenu &&
+          (() => {
+            const menuNode = graph.nodes.find(
+              (n) => n.id === nodeMenu.nodeId,
+            )
+            if (!menuNode) return null
+            return (
+              <NodeActionMenu
+                node={menuNode}
+                x={nodeMenu.x}
+                y={nodeMenu.y}
+                live={graphMode === 'live'}
+                canExpand={canFetchExpandFor(menuNode)}
+                canExplain={canExplainExternalFor(menuNode)}
+                hasEvidence={
+                  Boolean(menuNode.source) || menuNode.external === true
+                }
+                expanding={expandingId === menuNode.id}
+                onExpand={() => {
+                  setNodeMenu(null)
+                  void handleExpandNode(menuNode.id)
+                }}
+                onExplain={() => {
+                  setNodeMenu(null)
+                  void handleExpandNode(menuNode.id)
+                }}
+                onEvidence={() => {
+                  setNodeMenu(null)
+                  setEvidenceNodeId(menuNode.id)
+                }}
+                onTargetExpand={(focus) => {
+                  setNodeMenu(null)
+                  void handleExpandNode(menuNode.id, undefined, focus)
+                }}
+                onClose={() => setNodeMenu(null)}
+              />
+            )
+          })()}
       </div>
       <DetailBar
         onlyMainline={onlyMainline}

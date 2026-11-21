@@ -15,11 +15,19 @@
     "check:targets": "node dev/targets-check.mjs",
     "check:external": "node dev/external-check.mjs",
     "check:layout": "node dev/layout-check.mjs",
-    "check:derivation": "node dev/derivation-check.mjs"
+    "check:derivation": "node dev/derivation-check.mjs",
+    "check:filetext": "node dev/file-text-check.mjs",
+    "check:figures": "node dev/figures-check.mjs",
+    "check:micro": "node dev/micro-check.mjs"
   },
   "dependencies": {
+    "@fontsource/great-vibes": "^5.3.0",
+    "@fontsource/inter": "^5.3.0",
+    "@fontsource/jetbrains-mono": "^5.3.0",
+    "@fontsource/silkscreen": "^5.3.0",
     "@xyflow/react": "^13.0.2",
     "elkjs": "^0.12.1",
+    "pdfjs-dist": "^5.4.149",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
   },

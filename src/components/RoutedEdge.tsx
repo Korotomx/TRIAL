@@ -18,6 +18,9 @@ export default function RoutedEdge({
 }: EdgeProps) {
   const routePoints = (data as { routePoints?: RoutePoint[] } | undefined)
     ?.routePoints
+  const flow = (data as { flow?: 'active' | 'slow' } | undefined)?.flow
+  const flowDepth =
+    (data as { flowDepth?: number } | undefined)?.flowDepth ?? 0
   const path =
     routePoints && routePoints.length > 1
       ? routePoints
@@ -31,5 +34,24 @@ export default function RoutedEdge({
           targetY,
           targetPosition,
         })[0]
-  return <BaseEdge path={path} style={style} markerEnd={markerEnd} />
+  return (
+    <>
+      <BaseEdge path={path} style={style} markerEnd={markerEnd} />
+      {flow && (
+        <path
+          d={path}
+          fill="none"
+          stroke="#d6b4ff"
+          strokeWidth={1.6}
+          strokeDasharray="4 10"
+          strokeLinecap="round"
+          className={flow === 'active' ? 'edge-flow-active' : 'edge-flow-slow'}
+          style={{
+            pointerEvents: 'none',
+            animationDelay: `-${flowDepth * 0.4}s`,
+          }}
+        />
+      )}
+    </>
+  )
 }

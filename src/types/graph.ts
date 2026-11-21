@@ -25,6 +25,20 @@ export interface SourceSpan {
   supportReason?: string
 }
 
+export interface FigureRef {
+  id: string
+  url: string
+  caption: string
+}
+
+export interface MicroData {
+  kind: 'figure' | 'svg' | 'template'
+  figureId?: string
+  caption: string
+  bullets: string[]
+  svg?: string
+}
+
 export interface ExternalSource {
   title: string
   url: string
@@ -47,6 +61,10 @@ export interface GraphNode {
   sourceNote?: string
   externalSources?: ExternalSource[]
   externalDepth?: number
+  /** 外部例子/数值为示意，非原文数据 */
+  illustrative?: boolean
+  /** 由 expand 返回的结构化微图解 */
+  micro?: MicroData
   status: DecompositionStatus
   confidence: number
   mastery: 'unknown' | 'known' | 'learning' | 'skip'
@@ -78,4 +96,5 @@ export interface GraphData {
   edges: GraphEdge[]
   target: string
   lens: Lens
+  figures?: FigureRef[]
 }

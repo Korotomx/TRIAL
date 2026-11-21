@@ -30,7 +30,7 @@ export default function DetailBar({
   onOpenDerivation,
 }: DetailBarProps) {
   return (
-    <div className="panel flex flex-wrap items-center gap-2 px-3 py-2 md:flex-nowrap md:gap-4 md:px-4">
+    <div className="panel mx-auto flex w-full max-w-5xl flex-wrap items-center gap-2 rounded-2xl bg-ink-900/85 px-3 py-2 shadow-xl backdrop-blur md:flex-nowrap md:gap-4 md:px-4">
       <div className="flex items-center gap-2">
         <label className="flex h-10 cursor-pointer items-center gap-2 px-1 text-sm text-mist-300 md:h-auto md:px-0">
           <input
@@ -39,11 +39,11 @@ export default function DetailBar({
             onChange={(e) => onOnlyMainlineChange(e.target.checked)}
             className="h-4 w-4 accent-accent-500"
           />
-          只看主线
+          Mainline only
         </label>
         <label
           className="flex h-10 cursor-pointer items-center gap-2 px-1 text-sm text-mist-300 md:h-auto md:px-0"
-          title="打开后不再补外部知识，已有外部节点保留"
+          title="Stop adding external knowledge; existing external nodes stay."
         >
           <input
             type="checkbox"
@@ -51,14 +51,14 @@ export default function DetailBar({
             onChange={(e) => onStrictSourceChange(e.target.checked)}
             className="h-4 w-4 accent-accent-500"
           />
-          {strictSource ? '仅原文（不补外部知识）' : '仅原文'}
+          {strictSource ? 'Source only (no external fill)' : 'Source only'}
         </label>
         <button
           type="button"
           onClick={onOpenDerivation}
           className="btn btn-sm h-10 border-accent-600 bg-accent-500/15 text-accent-400 hover:bg-accent-500/25 md:h-7"
         >
-          推导链
+          Derivation
         </button>
       </div>
       <div className="flex w-full items-center gap-2 md:contents">
@@ -68,14 +68,14 @@ export default function DetailBar({
           disabled={!canUndo}
           className="btn btn-sm h-10 btn-secondary md:h-7"
         >
-          撤销
+          Undo
         </button>
         <button
           type="button"
           onClick={onReset}
           className="btn btn-sm h-10 btn-secondary md:h-7"
         >
-          重置
+          Reset
         </button>
         <button
           type="button"
@@ -83,10 +83,10 @@ export default function DetailBar({
           disabled={!canExport}
           className="btn btn-sm h-10 btn-secondary md:h-7"
         >
-          导出
+          Export
         </button>
         <span className="ml-auto shrink-0 text-[11px] text-mist-500 md:text-xs">
-          已掌握 {knownCount} · 已跳过 {skipCount} · 可见 {visibleCount}
+          Understood {knownCount} · Skipped {skipCount} · Visible {visibleCount}
         </span>
       </div>
     </div>

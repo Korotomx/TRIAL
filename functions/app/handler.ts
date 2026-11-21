@@ -35,8 +35,8 @@ const TYPE_BY_KIND: Record<(typeof TARGET_KINDS)[number], (typeof TARGET_TYPES)[
   definition: 'concept', fact: 'conclusion', phenomenon: 'conclusion', question: 'concept',
 }
 
-const MAX_BODY_CHARS = 64_000
-const MAX_PAPER_CHARS = 40_000
+const MAX_BODY_CHARS = 240_000
+const MAX_PAPER_CHARS = 120_000
 const MAX_FIELD_CHARS = 1_000
 const UPSTREAM_TIMEOUT_MS = 60_000
 
@@ -64,6 +64,11 @@ function includes<T extends string>(list: readonly T[], v: unknown): v is T {
   return typeof v === 'string' && (list as readonly string[]).includes(v)
 }
 
+interface FigureCaptionInput {
+  id: string
+  caption: string
+}
+
 interface ExpandInput {
   target: string
   node: { id: string; title: string; oneLine: string; whyNeeded: string; type: string; status: string }
@@ -73,6 +78,7 @@ interface ExpandInput {
   allowExternal: boolean
   externalUsed: number
   externalDepth: number
+  figureCaptions: FigureCaptionInput[]
 }
 
 function withinLimit(v: unknown, max: number): v is string {
@@ -117,6 +123,24 @@ function parseExpandInput(raw: unknown): ExpandInput | null {
     if (typeof o.externalDepth !== 'number' || !Number.isInteger(o.externalDepth) || o.externalDepth < 0 || o.externalDepth > 100) return null
     externalDepth = o.externalDepth
   }
+  let focus: string | undefined
+  if (o.focus !== undefined) {
+    if (!isNonEmptyString(o.focus) || o.focus.length > 200) return null
+    focus = o.focus.trim()
+    if (focus.length === 0) return null
+  }
+  const figureCaptions: FigureCaptionInput[] = []
+  if (o.figureCaptions !== undefined) {
+    if (!Array.isArray(o.figureCaptions)) return null
+    for (const raw of o.figureCaptions) {
+      if (figureCaptions.length >= 12) break
+      if (typeof raw !== 'object' || raw === null) continue
+      const f = raw as Record<string, unknown>
+      if (!isNonEmptyString(f.id) || f.id.length > 50) continue
+      if (!isNonEmptyString(f.caption) || f.caption.length > 300) continue
+      figureCaptions.push({ id: f.id, caption: f.caption })
+    }
+  }
   return {
     target: o.target,
     node: {
@@ -129,15 +153,21 @@ function parseExpandInput(raw: unknown): ExpandInput | null {
     allowExternal,
     externalUsed,
     externalDepth,
+    figureCaptions,
+    focus,
   }
 }
 
-function buildSystemPrompt(maxChildren: number, allowExternal: boolean): string {
+function buildSystemPrompt(
+  maxChildren: number,
+  allowExternal: boolean,
+  focus?: string,
+): string {
   const rules = [
     '你是先修知识图谱的分解器。只输出一个 JSON 对象，不要输出任何其他文字、解释或 Markdown 代码块。',
     '输出格式：{"status":"...","children":[...],"edges":[...],"stopReason":"...","lenses":[...],"questions":[...]}',
     `status 取值：${STATUSES.join(' | ')}`,
-    'children 每项：{"title":"...","type":"concept","oneLine":"...","whyNeeded":"...","source":{"section":"...","quote":"..."},"confidence":0.8}',
+    'children 每项：{"title":"...","type":"concept","oneLine":"...","whyNeeded":"...","source":{"section":"...","quote":"..."},"confidence":0.8,"micro":{"kind":"figure|svg|template","figureId":"fig-1","caption":"...","bullets":["..."],"svg":"<svg ...>"}}',
     'external 子节点格式：{"external":true,"source":null,"title":"...","type":"concept","oneLine":"...","whyNeeded":"...","sourceNote":"线性代数：矩阵的秩","externalSources":[{"title":"...","url":"https://...","kind":"paper","trust":"high","trustReason":"..."}],"confidence":0.6}',
     'edges 每项：{"from":"child-1","to":"父节点id","type":"requires","warrant":"...","confidence":0.8,"required":true}',
     '规则：',
@@ -154,15 +184,21 @@ function buildSystemPrompt(maxChildren: number, allowExternal: boolean): string 
     '11. confidence 为 0 到 1 的小数；oneLine/whyNeeded/warrant 用中文，quote 保留论文原文语言。',
     '12. whyNeeded 必须回答「这个前置在整条推导里承担什么、为什么非它不可」，不能只写「需要先学 X」。',
     '13. 对常被当成任意设计选择的定义/函数（如 sigmoid、softmax），oneLine/whyNeeded 要写出约束它的条件（归一化、最小假设等），不要只给定义。',
+    ...(focus
+      ? [`14. 学习者本次指定了关注点：${focus}。children 必须围绕这个关注点组织，但仍然必须是理解当前节点的前置；不得为了迎合关注点而编造原文没有的内容。`]
+      : []),
     '14. 原文 child 必须带 source.quote。只有原文找不到可逐字引用、但节点确实必要时，才补 external 节点（source 为 null）；external 不参与原文核验。',
     '15. external.sourceNote 必填，写领域/概念，不写页码/DOI/作者，不超过 200 字；externalSources 0-3 条，每条 title 非空且不超过 200 字、url 必须是 http/https 且不超过 500、kind 取 paper/blog/textbook/docs、trust 取 high/medium/low、trustReason 非空且不超过 200 字。',
     '16. 外部参考中外并重、按主题选；优先权威来源，避开内容农场。',
     '17. 绝不编造引文、章节号、DOI、URL、作者；没有可靠链接就留空 externalSources。',
     '18. 外部节点只补关键路径上的必要项，单次最多 3 个。',
     '19. 父节点 status 是 atomic_* / unknown / insufficient_source 时，可以返回 1 个 external 解释/例子子节点，用来回答「我还是不懂」；不要伪装成可继续分解。',
+    '20. 每个 child 可选 micro，只允许 type 为 concept/skill/definition/evidence；其他 type 不要返回 micro。',
+    '21. 如果 user 消息的 figureCaptions 里有与节点强相关的图，micro.kind=figure，figureId 必须来自该列表，caption 用中文解释这张图如何帮助理解，不许编造图中细节；没有合适图时 micro.kind=svg，320×180，只画概念关系/流程/对比，禁止 script、foreignObject、外链和 on* 属性；再不行用 kind=template。',
+    '22. micro.caption 不超过 200 字；bullets 2-3 条，每条不超过 80 字；micro 只做辅助理解，不要塞入新的原文引文或未经核验的数字。',
   ]
   if (!allowExternal) {
-    rules.push('20. 本次禁止输出 external 子节点（allowExternal=false），任何 external 都会被丢弃。')
+    rules.push('23. 本次禁止输出 external 子节点（allowExternal=false），任何 external 都会被丢弃。')
   }
   return rules.join('\n')
 }
@@ -174,17 +210,18 @@ function buildForcedExternalPrompt(maxChildren: number): string {
     '输出格式：{"status":"...","children":[...],"edges":[...],"stopReason":"..."}',
     '规则：',
     '1. 本次只能输出 external 子节点，绝不能输出原文子节点；每个 child 必须 external=true、source=null、sourceNote 必填。',
-    '2. atomic_skill：返回 1 个具体操作示例或 3-5 步 worked example；child.type 用 example 或 skill；边 type 用 exemplifies，required=false。',
+    '2. atomic_skill：返回 1 个具体操作示例或 3-5 步 worked example；child.type 用 example 或 skill；边 type 用 exemplifies，required=false。优先给操作步骤，不要堆数字。',
     '3. atomic_definition / atomic_fact：返回 1 个具体例子或直觉解释；child.type 用 example、concept 或 definition；边 type 用 exemplifies（例子）或 supports（直觉解释），required=false。',
     '4. unknown / insufficient_source：返回 1-3 个 external 必要前置；child.type 用 concept、skill、definition 等；边 type 用 requires，required=true，帮助补足缺失的推理前提。',
     '5. from 用 "child-1"、"child-2"……按 children 数组顺序编号，to 必须等于输入父节点的 id，并写清 warrant。',
     `6. children 最多 ${maxChildren} 个，只补关键路径上的必要项，不扩展到无关领域。`,
     '7. sourceNote 写领域/概念，不写页码/DOI/作者，不超过 200 字；externalSources 0-3 条，每条 title 非空且不超过 200 字、url 必须是 http/https 且不超过 500、kind 取 paper/blog/textbook/docs、trust 取 high/medium/low、trustReason 非空且不超过 200 字。',
     '8. 绝不编造引文、章节号、DOI、URL、作者；没有可靠链接就留空 externalSources。外部内容都是模型常识，会被标为未核验。',
-    '9. 只有确实无法生成任何有教学价值的例子、步骤、类比或前置时，才允许返回输入节点的原 status + children:[] + stopReason，并在 stopReason 说明缺什么。',
-    '10. 输出 status 使用输入节点原 status；补全成功时仍由服务端决定最终状态。',
-    '合法输出示例（atomic_skill，注意 sourceNote 与 exemplifies 边）：',
-    '{"status":"atomic_skill","children":[{"external":true,"source":null,"title":"用具体数值手算一次积分","type":"example","oneLine":"取 f(x)=x^2 在 [0,1] 上分四段求黎曼和","whyNeeded":"用具体数值演示积分步骤，帮助理解操作","sourceNote":"微积分：定积分与黎曼和","externalSources":[],"confidence":0.8}],"edges":[{"from":"child-1","to":"输入父节点 id","type":"exemplifies","warrant":"具体手算示例展示该技能的操作步骤","confidence":0.8,"required":false}],"stopReason":"外部示例补全操作步骤"}',
+    '9. 数值口径：优先用定性解释、步骤、类比。如果必须使用具体数字/参数/步骤数举例，必须同时满足：illustrative=true；在 oneLine 或 whyNeeded 或 sourceNote 中写明「示意，非原文」；不得声称数字来自原文，不得编造实验结果、benchmark 或精确参数。',
+    '10. 只有确实无法生成任何有教学价值的例子、步骤、类比或前置时，才允许返回输入节点的原 status + children:[] + stopReason，并在 stopReason 说明缺什么。',
+    '11. 输出 status 使用输入节点原 status；补全成功时仍由服务端决定最终状态。',
+    '合法输出示例（atomic_skill，示意数值必须标 illustrative=true 与「示意，非原文」）：',
+    '{"status":"atomic_skill","children":[{"external":true,"source":null,"title":"用示意数值手算一次更新","type":"example","oneLine":"示意，非原文：取 α=0.5、上一步状态为 1.0、新输入为 2.0，演示一次更新","whyNeeded":"用示意数值展示「保留旧状态 + 叠加新输入」的操作步骤","sourceNote":"计算示例：指数遗忘的更新规则（示意参数，非原文数据）","illustrative":true,"externalSources":[],"confidence":0.8}],"edges":[{"from":"child-1","to":"输入父节点 id","type":"exemplifies","warrant":"示意手算示例展示该技能的操作步骤","confidence":0.8,"required":false}],"stopReason":"外部示例补全操作步骤"}',
   ].join('\n')
 }
 
@@ -195,6 +232,7 @@ interface RawChild {
   whyNeeded: string
   source: { section: string; quote: string }
   confidence: number
+  micro?: MicroData
 }
 
 interface ExternalSourceInput {
@@ -208,6 +246,14 @@ interface ExternalSourceInput {
   checkedAt?: string
 }
 
+interface MicroData {
+  kind: 'figure' | 'svg' | 'template'
+  figureId?: string
+  caption: string
+  bullets: string[]
+  svg?: string
+}
+
 interface ValidatedChildBase {
   id: string
   modelIndex: number
@@ -216,6 +262,37 @@ interface ValidatedChildBase {
   oneLine: string
   whyNeeded: string
   confidence: number
+  micro?: MicroData
+}
+
+const MICRO_TYPES = new Set(['concept', 'skill', 'definition', 'evidence'])
+
+function validateMicro(raw: unknown, input: ExpandInput): MicroData | null {
+  if (typeof raw !== 'object' || raw === null) return null
+  const m = raw as Record<string, unknown>
+  if (m.kind !== 'figure' && m.kind !== 'svg' && m.kind !== 'template') return null
+  if (!isNonEmptyString(m.caption) || m.caption.length > 200) return null
+  if (!Array.isArray(m.bullets) || m.bullets.length < 2 || m.bullets.length > 3) return null
+  const bullets: string[] = []
+  for (const b of m.bullets) {
+    if (!isNonEmptyString(b) || b.length > 80) return null
+    bullets.push(b)
+  }
+
+  if (m.kind === 'figure') {
+    if (!isNonEmptyString(m.figureId)) return null
+    if (!input.figureCaptions.some((f) => f.id === m.figureId)) return null
+    return { kind: 'figure', figureId: m.figureId, caption: m.caption, bullets }
+  }
+
+  if (m.kind === 'svg') {
+    if (typeof m.svg !== 'string' || m.svg.length > 6_000) return null
+    if (!m.svg.trimStart().startsWith('<svg') || !/\bviewBox\s*=/.test(m.svg)) return null
+    if (/<script\b|<foreignObject\b|\bon[a-z]+\s*=|href\s*=\s*["']https?:|xlink:href/i.test(m.svg)) return null
+    return { kind: 'svg', caption: m.caption, bullets, svg: m.svg }
+  }
+
+  return { kind: 'template', caption: m.caption, bullets }
 }
 
 interface ValidatedOriginal extends ValidatedChildBase {
@@ -228,13 +305,14 @@ interface ValidatedExternal extends ValidatedChildBase {
   source: null
   sourceNote: string
   externalSources: ExternalSourceInput[]
+  illustrative?: boolean
   verified: false
   support: 'unchecked'
 }
 
 type ValidatedChild = ValidatedOriginal | ValidatedExternal
 
-function validateChild(raw: unknown): RawChild | null {
+function validateChild(raw: unknown, input: ExpandInput): RawChild | null {
   if (typeof raw !== 'object' || raw === null) return null
   const c = raw as Record<string, unknown>
   if (
@@ -245,10 +323,14 @@ function validateChild(raw: unknown): RawChild | null {
   if (typeof s !== 'object' || s === null) return null
   const src = s as Record<string, unknown>
   if (!isNonEmptyString(src.quote)) return null
+  const micro = MICRO_TYPES.has(c.type) && c.micro !== undefined
+    ? validateMicro(c.micro, input)
+    : undefined
   return {
     title: c.title, type: c.type, oneLine: c.oneLine, whyNeeded: c.whyNeeded,
     source: { section: isNonEmptyString(src.section) ? src.section : '', quote: src.quote },
     confidence: c.confidence,
+    ...(micro ? { micro } : {}),
   }
 }
 
@@ -308,14 +390,19 @@ function validateExternalChild(
     if (valid) externalSources.push(valid)
     else badRefs += 1
   }
+  const sourceNote = c.sourceNote.slice(0, 200)
+  const hasNumericExample = /\d/.test(
+    `${c.title} ${c.oneLine} ${c.whyNeeded} ${sourceNote}`,
+  )
   return {
     child: {
       external: true,
       source: null,
       title: c.title, type: c.type, oneLine: c.oneLine, whyNeeded: c.whyNeeded,
       confidence: c.confidence,
-      sourceNote: c.sourceNote.slice(0, 200),
+      sourceNote,
       externalSources,
+      ...(c.illustrative === true || hasNumericExample ? { illustrative: true } : {}),
       verified: false,
       support: 'unchecked',
     },
@@ -372,7 +459,7 @@ function collectChildren(
     }
 
     if (!allowOriginals || originalCount >= input.maxChildren) continue
-    const child = validateChild(raw)
+    const child = validateChild(raw, input)
     if (!child) continue
     originalCount += 1
     children.push({
@@ -471,6 +558,36 @@ function shouldForceExternal(input: ExpandInput, result: ValidatedOutput): boole
 interface ForcedExternalOutcome {
   result: ValidatedOutput | null
   fallback?: 'empty'
+}
+
+function expandContext(input: ExpandInput): string {
+  const limit = 24_000
+  const text = input.paperText
+  if (text.length <= limit) return text
+
+  const needles = [input.node.title, input.node.oneLine]
+  for (const needle of needles) {
+    const trimmed = needle.trim()
+    if (!trimmed) continue
+    const index = text.indexOf(trimmed)
+    if (index < 0) continue
+    const start = Math.max(0, Math.min(index - 6_000, text.length - limit))
+    return text.slice(start, start + limit)
+  }
+
+  const terms = input.node.title
+    .split(/[\s，。、；：()（）/]+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2)
+    .slice(0, 6)
+  for (const term of terms) {
+    const index = text.indexOf(term)
+    if (index < 0) continue
+    const start = Math.max(0, Math.min(index - 6_000, text.length - limit))
+    return text.slice(start, start + limit)
+  }
+
+  return text.slice(0, limit)
 }
 
 function forcedExternalContext(input: ExpandInput): string {
@@ -721,6 +838,7 @@ async function verifyExpansion(
     ...(result.stopReason !== undefined ? { stopReason: result.stopReason } : {}),
     ...(result.lenses ? { lenses: result.lenses } : {}),
     ...(result.questions ? { questions: result.questions } : {}),
+    externalDropped: result.externalDropped,
     verification: { ...counters, ...externalCounters },
   })
 
@@ -803,14 +921,16 @@ async function handleExpand(request: Request, headers: Record<string, string>): 
     return Response.json({ ok: false, error: 'invalid_input' }, { status: 400, headers })
   }
 
-  const systemPrompt = buildSystemPrompt(input.maxChildren, input.allowExternal)
+  const systemPrompt = buildSystemPrompt(input.maxChildren, input.allowExternal, input.focus)
   const userPayload = JSON.stringify({
     target: input.target, node: input.node, lens: input.lens,
     maxChildren: input.maxChildren,
     allowExternal: input.allowExternal,
     externalUsed: input.externalUsed,
     externalDepth: input.externalDepth,
-    paperText: input.paperText,
+    figureCaptions: input.figureCaptions,
+    focus: input.focus,
+    paperText: expandContext(input),
   })
 
   let upstream: Response
@@ -871,6 +991,148 @@ async function handleExpand(request: Request, headers: Record<string, string>): 
     ...(externalOnly ? { externalOnly: true } : {}),
     ...(externalFallback ? { externalFallback } : {}),
   }, { headers })
+}
+
+interface FigureRef {
+  id: string
+  url: string
+  caption: string
+}
+
+const MAX_FIGURES = 12
+const FIGURE_TIMEOUT_MS = 8_000
+const FIGURE_CACHE_TTL_MS = 10 * 60 * 1000
+const figureCache = new Map<string, { at: number; figures: FigureRef[] }>()
+
+function extractArxivId(rawUrl: unknown, rawId: unknown): string | null {
+  const candidate = isNonEmptyString(rawId)
+    ? rawId.trim()
+    : isNonEmptyString(rawUrl)
+      ? rawUrl.trim()
+      : ''
+  if (!candidate) return null
+
+  const idPattern = /(\d{4}\.\d{4,5}(?:v\d+)?|[a-z-]+(?:\.[A-Z]{2})?\/\d{7}(?:v\d+)?)/i
+  const match = idPattern.exec(candidate)
+  if (!match) return null
+
+  if (isNonEmptyString(rawUrl)) {
+    try {
+      const url = new URL(rawUrl.trim())
+      const host = url.hostname.toLowerCase()
+      if (host !== 'arxiv.org' && host !== 'www.arxiv.org' && host !== 'ar5iv.labs.arxiv.org') {
+        return null
+      }
+    } catch {
+      return null
+    }
+  }
+
+  return match[1]
+}
+
+function decodeHtmlEntities(text: string): string {
+  const named: Record<string, string> = {
+    amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ',
+  }
+  return text
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(Number(dec)))
+    .replace(/&([a-z]+);/gi, (_, name: string) => named[name.toLowerCase()] ?? `&${name};`)
+}
+
+function cleanCaption(html: string): string {
+  return decodeHtmlEntities(html.replace(/<[^>]+>/g, ' '))
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 600)
+}
+
+function parseArxivFigures(html: string, baseUrl: string): FigureRef[] {
+  const figures: FigureRef[] = []
+  const seen = new Set<string>()
+  const figureRe = /<figure\b[^>]*>([\s\S]*?)<\/figure>/gi
+  let match: RegExpExecArray | null
+
+  while ((match = figureRe.exec(html)) !== null && figures.length < MAX_FIGURES) {
+    const block = match[1]
+    const img = /<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["'][^>]*>/i.exec(block)
+    if (!img) continue
+    const rawSrc = decodeHtmlEntities(img[1].trim())
+    if (!rawSrc || rawSrc.startsWith('data:')) continue
+    if (/logo|icon|badge|avatar|spinner/i.test(rawSrc)) continue
+
+    let url: string
+    try {
+      url = new URL(rawSrc, baseUrl).toString()
+    } catch {
+      continue
+    }
+    if (!/^https?:\/\//i.test(url) || seen.has(url)) continue
+    if (/\.svg($|\?)/i.test(url)) continue
+
+    const cap = /<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/i.exec(block)
+    const caption = cap ? cleanCaption(cap[1]) : ''
+    seen.add(url)
+    figures.push({ id: `fig-${figures.length + 1}`, url, caption })
+  }
+
+  return figures
+}
+
+async function fetchArxivFigures(arxivId: string): Promise<FigureRef[]> {
+  const now = Date.now()
+  const cached = figureCache.get(arxivId)
+  if (cached && now - cached.at < FIGURE_CACHE_TTL_MS) return cached.figures
+
+  const urls = [
+    `https://arxiv.org/html/${arxivId}`,
+    `https://ar5iv.labs.arxiv.org/html/${arxivId}`,
+  ]
+  for (const url of urls) {
+    let response: Response
+    try {
+      response = await fetch(url, {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (compatible; PrereqBot/0.1; +https://prereq-graph-za77za4aexl.qoder.zone/)',
+          Accept: 'text/html,application/xhtml+xml',
+        },
+        signal: AbortSignal.timeout(FIGURE_TIMEOUT_MS),
+      })
+    } catch {
+      continue
+    }
+    if (!response.ok) continue
+    const html = await response.text()
+    const figures = parseArxivFigures(html, url)
+    if (figures.length > 0) {
+      figureCache.set(arxivId, { at: now, figures })
+      return figures
+    }
+  }
+  figureCache.set(arxivId, { at: now, figures: [] })
+  return []
+}
+
+async function handleFigures(request: Request, headers: Record<string, string>): Promise<Response> {
+  let body: Record<string, unknown> | null = null
+  try {
+    const text = await request.text()
+    if (text.length <= 4_000) body = JSON.parse(text) as Record<string, unknown>
+  } catch {
+    body = null
+  }
+  if (!body) {
+    return Response.json({ ok: false, error: 'invalid_input' }, { status: 400, headers })
+  }
+
+  const arxivId = extractArxivId(body.arxivUrl, body.arxivId)
+  if (!arxivId) {
+    return Response.json({ ok: false, error: 'invalid_input' }, { status: 400, headers })
+  }
+
+  const figures = await fetchArxivFigures(arxivId)
+  return Response.json({ ok: true, arxivId, figures }, { headers })
 }
 
 function buildTargetsSystemPrompt(): string {
@@ -1080,6 +1342,15 @@ export async function handler(request: Request): Promise<Response> {
       )
     }
     return handleTargets(request, headers)
+  }
+  if (pathname === '/figures' || pathname.endsWith('/figures')) {
+    if (request.method !== 'POST') {
+      return Response.json(
+        { ok: false, error: 'method_not_allowed' },
+        { status: 405, headers: { ...headers, Allow: 'POST' } },
+      )
+    }
+    return handleFigures(request, headers)
   }
   return Response.json({ ok: false, error: 'not_found' }, { status: 404, headers })
 }

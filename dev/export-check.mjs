@@ -11,17 +11,17 @@ const baseMastery = Object.fromEntries(
 const section = (md, from, to) => md.slice(md.indexOf(from), md.indexOf(to))
 
 const md = buildLearningPlanMarkdown(sampleGraph, baseMastery, {}, {}, {})
-assert.ok(md.includes('# 先修学习计划'))
-assert.ok(md.includes('## 已掌握'))
-assert.ok(md.includes('## 已跳过'))
-assert.ok(md.includes('## 推导链'))
-assert.ok(md.includes('## 争议与反驳'))
-assert.ok(md.includes('## 直接懂了'))
+assert.ok(md.includes('# Backward learning plan'))
+assert.ok(md.includes('## Understood'))
+assert.ok(md.includes('## Skipped'))
+assert.ok(md.includes('## Derivation'))
+assert.ok(md.includes('## Contradictions'))
+assert.ok(md.includes('## Marked understood directly'))
 assert.ok(md.includes('```mermaid'))
 assert.ok(md.includes('flowchart BT'))
 assert.ok(md.includes('-.->'), 'supports edge rendered dashed')
 
-const path = section(md, '## 关键路径', '## 已掌握')
+const path = section(md, '## Critical path', '## Understood')
 const order = [
   'Query / Key / Value',
   'scaled dot-product attention',
@@ -47,9 +47,9 @@ const knownMd = buildLearningPlanMarkdown(
   {},
   {},
 )
-assert.ok(!section(knownMd, '## 关键路径', '## 已掌握').includes('**Query / Key / Value**'))
-assert.ok(section(knownMd, '## 已掌握', '## 已跳过').includes('- Query / Key / Value'))
-assert.ok(section(knownMd, '## 直接懂了', '## 已掌握').includes('- Query / Key / Value'))
+assert.ok(!section(knownMd, '## Critical path', '## Understood').includes('**Query / Key / Value**'))
+assert.ok(section(knownMd, '## Understood', '## Skipped').includes('- Query / Key / Value'))
+assert.ok(section(knownMd, '## Marked understood directly', '## Understood').includes('- Query / Key / Value'))
 assert.ok(knownMd.includes('classDef known'))
 
 // skip softmax: excluded from path and mermaid, listed in 已跳过.
@@ -63,15 +63,46 @@ const skipMd = buildLearningPlanMarkdown(
   {},
   {},
 )
-assert.ok(!section(skipMd, '## 关键路径', '## 已掌握').includes('**softmax 归一化**'))
-assert.ok(section(skipMd, '## 已跳过', '## 依赖图').includes('- softmax 归一化'))
+assert.ok(!section(skipMd, '## Critical path', '## Understood').includes('**softmax 归一化**'))
+assert.ok(section(skipMd, '## Skipped', '## Dependency graph').includes('- softmax 归一化'))
 assert.ok(!skipMd.slice(skipMd.indexOf('```mermaid')).includes('softmax'))
-assert.ok(skipMd.includes('已跳过 1 项'))
+assert.ok(skipMd.includes('skipped 1'))
 
 // filename sanitizes unsafe target characters.
 assert.equal(
   planFilename('a/b\\c:d*e?f"g<h>i|j', '2026-11-21'),
-  'prereq-学习计划-a-b-c-d-e-f-g-h-i-j-2026-11-21.md',
+  'backward-plan-a-b-c-d-e-f-g-h-i-j-2026-11-21.md',
 )
+
+// illustrative external example is marked in the exported plan.
+const externalGraph = {
+  target: '理解指数遗忘',
+  lens: 'concept',
+  nodes: [
+    {
+      id: 'goal', type: 'goal', title: '理解指数遗忘', oneLine: '目标',
+      whyNeeded: '落脚点', source: null, status: 'structured', confidence: 0.9,
+      mastery: 'unknown', childrenLoaded: true,
+    },
+    {
+      id: 'ext', type: 'example', title: '示意手算', oneLine: '取 α=0.5 演示',
+      whyNeeded: '帮助理解', source: null, external: true,
+      sourceNote: '计算示例（示意参数）', illustrative: true, status: 'structured',
+      confidence: 0.7, mastery: 'unknown', childrenLoaded: false,
+    },
+  ],
+  edges: [
+    { id: 'e1', from: 'ext', to: 'goal', type: 'requires', warrant: '示意示例', confidence: 0.7, required: true },
+  ],
+}
+const externalMd = buildLearningPlanMarkdown(
+  externalGraph,
+  { goal: 'unknown', ext: 'unknown' },
+  {},
+  {},
+  {},
+)
+assert.ok(externalMd.includes('External knowledge (not in source · illustrative)'))
+assert.ok(externalMd.includes('external · illustrative, not verified against source'))
 
 console.log('export: all checks passed')

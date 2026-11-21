@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import {
   apiErrorMessage,
   extractTargets,
@@ -19,33 +19,35 @@ import {
   type SnapshotMeta,
 } from '../lib/persistence'
 import ExpandableText from './ExpandableText'
+import SwarmCursors from './SwarmCursors'
+import { extractTextFromFile } from '../lib/pdfExtract'
 
-const MAX_PAPER_CHARS = 40_000
+const MAX_PAPER_CHARS = 120_000
 
 const typeLabels: Record<TargetType, string> = {
-  conclusion: '结论',
-  method: '方法',
-  concept: '概念',
-  section: '章节',
+  conclusion: 'Conclusion',
+  method: 'Method',
+  concept: 'Concept',
+  section: 'Section',
 }
 
 const kindLabels: Record<TargetKind, string> = {
-  mechanism: '机制',
-  claim: '主张',
-  comparison: '对比',
-  definition: '定义',
-  fact: '事实',
-  phenomenon: '现象',
-  question: '问题',
+  mechanism: 'Mechanism',
+  claim: 'Claim',
+  comparison: 'Comparison',
+  definition: 'Definition',
+  fact: 'Fact',
+  phenomenon: 'Phenomenon',
+  question: 'Question',
 }
 
 const lensLabels: Record<Lens, string> = {
-  argument: '论证视角',
-  concept: '概念先修',
-  method: '方法视角',
-  chronology: '时间视角',
-  theme: '主题视角',
-  critique: '批判视角',
+  argument: 'Argument',
+  concept: 'Concept',
+  method: 'Method',
+  chronology: 'Chronology',
+  theme: 'Theme',
+  critique: 'Critique',
 }
 
 const customLenses: Lens[] = ['concept', 'argument', 'method', 'critique']
@@ -56,6 +58,7 @@ interface TargetPickerProps {
     paperText: string,
     candidates: TargetCandidate[],
     index: number,
+    arxivUrl?: string,
   ) => void
   onLoadSample: (graph: GraphData) => void
   onResume: (snapshot: PrereqSnapshot) => void
@@ -74,15 +77,15 @@ const builtInExamples: {
   graph: GraphData
 }[] = [
   {
-    lensLabel: '概念视角',
-    title: 'self-attention 替代 recurrence',
-    meta: `${sampleGraph.nodes.length} 节点 · 无需 API`,
+    lensLabel: 'Concept view',
+    title: 'Self-attention replaces recurrence',
+    meta: `${sampleGraph.nodes.length} nodes · no API`,
     graph: sampleGraph,
   },
   {
-    lensLabel: '方法视角',
-    title: '复现 Transformer 编码器层',
-    meta: `${encoderSample.nodes.length} 节点 · 无需 API`,
+    lensLabel: 'Method view',
+    title: 'Reproduce the Transformer encoder layer',
+    meta: `${encoderSample.nodes.length} nodes · no API`,
     graph: encoderSample,
   },
 ]
@@ -93,6 +96,7 @@ export default function TargetPicker({
   onResume,
 }: TargetPickerProps) {
   const [text, setText] = useState(defaultPaperText)
+  const [arxivUrl, setArxivUrl] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<TargetsResponse | null>(null)
@@ -102,6 +106,51 @@ export default function TargetPicker({
   const [resume, setResume] = useState<SnapshotMeta | null>(() =>
     latestSnapshot(),
   )
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const [fileBusy, setFileBusy] = useState(false)
+  const [fileDragging, setFileDragging] = useState(false)
+  const [fileError, setFileError] = useState<string | null>(null)
+  const [fileInfo, setFileInfo] = useState<{
+    name: string
+    chars: number
+    pages?: number
+    truncated: boolean
+    warning?: string
+  } | null>(null)
+
+  const handleFile = async (file: File | undefined) => {
+    if (!file || fileBusy) return
+    setFileBusy(true)
+    setFileError(null)
+    try {
+      const result = await extractTextFromFile(file)
+      setText(result.text)
+      setFileInfo({
+        name: result.fileName,
+        chars: result.text.length,
+        pages: result.pageCount,
+        truncated: result.truncated,
+        warning: result.warning,
+      })
+      setResult(null)
+      setSelected(null)
+      setError(null)
+    } catch (err) {
+      setFileError(err instanceof Error ? err.message : 'Could not read the file. Try again.')
+    } finally {
+      setFileBusy(false)
+      if (fileInputRef.current) fileInputRef.current.value = ''
+    }
+  }
+
+  const clearFile = () => {
+    setFileInfo(null)
+    setFileError(null)
+    setText('')
+    setResult(null)
+    setSelected(null)
+    setError(null)
+  }
 
   const handleResumeClick = () => {
     if (!resume) return
@@ -143,24 +192,72 @@ export default function TargetPicker({
       type: 'conclusion',
       kind: 'claim',
       decomposable: true,
-      decomposeReason: '用户自定义目标',
-      reason: '自定义目标',
+      decomposeReason: 'User-defined target',
+      reason: 'Custom target',
       confidence: 0.6,
       lens: customLens,
     }
     const candidates = [...(result?.candidates ?? []), custom]
-    onConfirm(custom, text, candidates, candidates.length - 1)
+    onConfirm(custom, text, candidates, candidates.length - 1, arxivUrl.trim() || undefined)
   }
 
   const cleanedLength = text.replace(/\s+/g, '').length
 
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto flex max-w-3xl flex-col gap-4 py-2 md:gap-5 md:py-6">
+      <SwarmCursors />
+      <section id="top" className="landing-hero">
+        <img
+          src="/starry-dither.png"
+          alt=""
+          aria-hidden="true"
+          className="hero-art"
+        />
+        <div className="landing-hero-frame" aria-hidden="true" />
+        <p className="pointer-events-none absolute bottom-5 left-4 z-10 font-mono text-[8px] uppercase tracking-[0.14em] text-mist-500 md:left-6">
+          After Van Gogh · The Starry Night · 1889 · Public domain
+        </p>
+        <div className="relative z-10 mx-auto flex min-h-[300px] max-w-6xl flex-col justify-end px-4 pb-8 pt-12 md:min-h-[320px] md:px-6 md:pb-10 md:pt-16">
+          <div className="max-w-3xl">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="badge badge-accent">Beta</span>
+              <span className="kicker">
+                Prerequisite graph // backward planning
+              </span>
+            </div>
+            <h1 className="hero-title mt-5">
+              <span className="block">Don't start</span>
+              <span className="block">at chapter one.</span>
+              <span className="mt-1 block text-peach-300">
+                Start from the goal.
+              </span>
+            </h1>
+            <p className="hero-slogan mt-3">
+              Plan backwards. Learn forwards.
+            </p>
+          </div>
+          <div className="pointer-events-none absolute bottom-5 right-5 hidden items-center gap-3 font-mono text-[9px] uppercase tracking-[0.18em] text-mist-400 md:flex">
+            <span>Scroll to build</span>
+            <span className="text-peach-300">↓</span>
+          </div>
+        </div>
+      </section>
+
+      <div className="mx-auto max-w-6xl px-3 pb-16 pt-5 md:px-5 md:pt-6">
+        <div className="flex flex-col gap-2 border-b border-ink-800 pb-4 lg:flex-row lg:items-end lg:justify-between">
+          <p className="max-w-2xl text-[13px] leading-6 text-mist-300">
+            Paste a paper, lecture notes, or a transcript. Pick a learning goal.
+            Backward maps what you must learn first, then walks the logic back to
+            the goal.
+          </p>
+          <p className="font-mono text-[10px] leading-5 text-mist-500 lg:text-right">
+            // original language preserved · warnings under the input
+          </p>
+        </div>
         {resume && (
-          <div className="panel flex flex-wrap items-center gap-3 p-4">
+          <div className="panel mt-4 flex flex-wrap items-center gap-3 p-4">
             <div className="min-w-0 flex-1">
-              <p className="text-xs text-mist-500">继续上次</p>
+              <p className="text-xs text-mist-500">Continue where you left off</p>
               <h2
                 className="mt-0.5 truncate text-sm font-semibold text-mist-100"
                 title={resume.target}
@@ -168,7 +265,7 @@ export default function TargetPicker({
                 {resume.target}
               </h2>
               <p className="mt-1 text-xs text-mist-500">
-                {resume.nodeCount} 个节点 · 更新于 {formatTime(resume.updatedAt)}
+                {resume.nodeCount} nodes · updated {formatTime(resume.updatedAt)}
               </p>
             </div>
             <div className="flex shrink-0 gap-2">
@@ -177,67 +274,160 @@ export default function TargetPicker({
                 onClick={handleResumeClick}
                 className="btn btn-primary h-10 md:h-8"
               >
-                继续
+                Continue
               </button>
               <button
                 type="button"
                 onClick={handleClearResume}
                 className="btn btn-secondary h-10 md:h-8"
               >
-                清除
+                Clear
               </button>
             </div>
           </div>
         )}
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-mist-100">
-            先修 Prereq
-          </h1>
-          <p className="mt-2 text-sm leading-6 text-mist-500">
-            粘贴材料文本（论文、博客、讲义、视频文字稿都可以），选择一个学习目标，Prereq 会从目标倒推出「先学什么」的先修知识图谱。
-          </p>
-        </div>
+        <div className="mt-4 grid gap-4 lg:mt-6 lg:grid-cols-[minmax(0,1.45fr)_minmax(300px,0.75fr)] lg:gap-6">
+          <section className="flex min-w-0 flex-col gap-4">
+        <div className="panel p-4 md:p-5">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-3 border-b border-ink-700 pb-3">
+            <div className="flex items-center gap-2">
+              <span className="h-2 w-2 bg-peach-300" aria-hidden="true" />
+              <span className="section-label">Material</span>
+              <span className="hidden font-mono text-[9px] uppercase tracking-[0.12em] text-mist-600 sm:inline">
+                // paper · blog · notes · transcript
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".md,.markdown,.txt,.pdf,text/markdown,text/plain,application/pdf"
+                className="hidden"
+                onChange={(e) => void handleFile(e.target.files?.[0])}
+              />
+              <button
+                type="button"
+                disabled={fileBusy}
+                onClick={() => fileInputRef.current?.click()}
+                className="btn btn-secondary h-10 md:h-8"
+              >
+                {fileBusy ? 'Reading…' : 'Upload file'}
+              </button>
+            </div>
+          </div>
+          <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-mist-500">
+            {fileInfo && (
+              <span className="flex min-w-0 items-center gap-2">
+                <span className="truncate" title={fileInfo.name}>
+                  {fileInfo.name}
+                </span>
+                <span className="shrink-0">
+                  {fileInfo.chars.toLocaleString()} chars
+                  {fileInfo.pages !== undefined ? ` · ${fileInfo.pages} pages` : ''}
+                </span>
+                <button
+                  type="button"
+                  onClick={clearFile}
+                  className="btn btn-ghost h-8 shrink-0 px-2 text-xs"
+                >
+                  Clear
+                </button>
+              </span>
+            )}
+            <span className="text-mist-600">.md / .txt / .pdf — or drag a file in</span>
+          </div>
 
-        <div>
-          <textarea
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            maxLength={MAX_PAPER_CHARS}
-            rows={10}
-            aria-label="材料文本"
-            placeholder="粘贴论文、博客、讲义或视频文字稿…"
-            className="field h-40 resize-y leading-6 md:h-auto"
-          />
-          <p className="mt-1 text-right text-xs text-mist-500">
-            {text.length} / {MAX_PAPER_CHARS}
-          </p>
-          {cleanedLength > 0 && cleanedLength < 800 && (
-            <p className="mt-1 text-xs text-mist-500">
-              材料较短，可能只能拆出 1–2 层；补充摘要、机制或过程段落会更稳。
+          <div
+            onDragOver={(e) => {
+              e.preventDefault()
+              setFileDragging(true)
+            }}
+            onDragLeave={() => setFileDragging(false)}
+            onDrop={(e) => {
+              e.preventDefault()
+              setFileDragging(false)
+              void handleFile(e.dataTransfer.files?.[0])
+            }}
+            className={`rounded-lg transition-shadow ${
+              fileDragging ? 'ring-2 ring-accent-400 ring-offset-2 ring-offset-ink-950' : ''
+            }`}
+          >
+            <textarea
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              maxLength={MAX_PAPER_CHARS}
+              rows={10}
+              aria-label="Material text"
+              placeholder="Paste a paper, blog, lecture notes, or transcript — or upload .md / .txt / .pdf…"
+              className="field min-h-[200px] resize-y bg-ink-950/50 font-mono text-[12px] leading-6"
+            />
+          </div>
+          <div className="mt-1 flex items-start justify-between gap-3 text-xs text-mist-500">
+            <span className="min-w-0">
+              {fileInfo?.truncated && (
+                <span className="text-warning-400">Truncated to {MAX_PAPER_CHARS.toLocaleString()} characters.</span>
+              )}
+              {fileInfo?.warning && (
+                <span className="block text-warning-400">{fileInfo.warning}</span>
+              )}
+            </span>
+            <span className="shrink-0">
+              {text.length} / {MAX_PAPER_CHARS}
+            </span>
+          </div>
+          {fileError && (
+            <p className="mt-2 rounded border border-danger-400/40 bg-danger-400/10 p-2 text-xs leading-5 text-danger-400">
+              {fileError}
             </p>
           )}
-        </div>
+          {cleanedLength > 0 && cleanedLength < 800 && (
+            <p className="mt-1 text-xs text-mist-500">
+                Short material may only yield 1–2 layers. Add more mechanism or process detail for a deeper graph.
+            </p>
+          )}
 
-        <div className="flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            disabled={loading || text.trim().length === 0}
-            onClick={handleExtract}
-            className="btn btn-primary h-10 w-full md:h-8 md:w-auto"
-          >
-            {loading ? '正在提取目标…' : '提取目标'}
-          </button>
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              disabled={loading || text.trim().length === 0}
+              onClick={handleExtract}
+              className="btn btn-primary h-11 w-full md:h-10 md:w-auto md:px-7"
+            >
+              {loading ? 'Extracting targets…' : 'Extract targets →'}
+            </button>
+          </div>
+
+          <details className="mt-3 border-t border-ink-800 pt-3">
+            <summary className="cursor-pointer text-[11px] text-mist-500">
+              Advanced: arXiv figures (optional)
+            </summary>
+            <div className="mt-2">
+              <label className="field-label text-xs text-mist-500" htmlFor="arxiv-url">
+                arXiv link
+              </label>
+              <input
+                id="arxiv-url"
+                value={arxivUrl}
+                onChange={(e) => setArxivUrl(e.target.value)}
+                className="field mt-1 h-10"
+                placeholder="https://arxiv.org/abs/1706.03762 or 1706.03762"
+              />
+              <p className="mt-1 text-[11px] text-mist-600">
+                arXiv HTML only. If figures can't be fetched, Backward falls back to model SVGs.
+              </p>
+            </div>
+          </details>
         </div>
 
         {error && (
           <div className="flex items-center justify-between gap-3 rounded-lg border border-danger-400/40 bg-danger-400/10 p-3 text-sm text-danger-400">
-            <span>提取失败：{error}</span>
+            <span>Extraction failed: {error}</span>
             <button
               type="button"
               onClick={handleExtract}
               className="btn btn-sm btn-danger h-10 shrink-0 md:h-7"
             >
-              重试
+              Retry
             </button>
           </div>
         )}
@@ -245,12 +435,12 @@ export default function TargetPicker({
         {result && (
           <div className="flex flex-col gap-3">
             <h2 className="text-sm font-medium text-mist-300">
-              选一个学习目标（{result.candidates.length} 个候选）
+              Choose a learning goal ({result.candidates.length} candidates)
             </h2>
             {result.recommended === -1 && (
               <div className="rounded-lg border border-warning-400/40 bg-warning-400/10 p-3 text-sm leading-5 text-warning-400">
                 {result.note ??
-                  '材料目前更像事实陈述；补充机制/过程/因果段落，或自定义一个可拆的目标。'}
+                  'This material reads like a set of facts. Add mechanism, process, or causal detail — or write a custom decomposable goal.'}
               </div>
             )}
             {result.candidates.map((candidate, i) => (
@@ -273,7 +463,7 @@ export default function TargetPicker({
               >
                 {i === result.recommended && candidate.decomposable && (
                   <span className="badge badge-warning absolute right-3 top-3">
-                    推荐
+                    Recommended
                   </span>
                 )}
                 <h3 className="pr-16 text-sm font-semibold leading-5 text-mist-100">
@@ -296,7 +486,7 @@ export default function TargetPicker({
                         : 'badge-neutral'
                     }`}
                   >
-                    {candidate.decomposable ? '可拆' : '原子'}
+                    {candidate.decomposable ? 'Decomposable' : 'Atomic'}
                   </span>
                   <span className="badge badge-neutral">
                     {lensLabels[candidate.lens]}
@@ -308,7 +498,7 @@ export default function TargetPicker({
                   className="mt-2 text-xs leading-5 text-mist-500"
                 />
                 <p className="mt-2 text-[11px] text-mist-500">
-                  置信度 {Math.round(candidate.confidence * 100)}%
+                  Confidence {Math.round(candidate.confidence * 100)}%
                 </p>
               </div>
             ))}
@@ -322,33 +512,34 @@ export default function TargetPicker({
                     text,
                     result.candidates,
                     selected,
+                    arxivUrl.trim() || undefined,
                   )
                 }
               }}
               className="btn btn-primary mt-1 h-10 w-full md:h-8 md:w-auto"
             >
-              用这个目标生成图
+              Build the graph with this goal
             </button>
           </div>
         )}
 
         <details className="mt-2 rounded-lg border border-ink-700 bg-ink-900/50 px-3 py-2">
           <summary className="cursor-pointer py-1 text-xs text-mist-500">
-            自定义目标
+            Custom goal
           </summary>
           <div className="mt-2 flex flex-col gap-2 md:flex-row md:items-center">
             <input
               value={customTitle}
               onChange={(e) => setCustomTitle(e.target.value)}
               maxLength={200}
-              aria-label="自定义目标"
-              placeholder="输入一句话目标，例如：海马体如何巩固新情景记忆"
+              aria-label="Custom goal"
+              placeholder="One sentence, e.g. How does the hippocampus consolidate new episodic memories?"
               className="field h-10 min-w-0 flex-1"
             />
             <select
               value={customLens}
               onChange={(e) => setCustomLens(e.target.value as Lens)}
-              aria-label="自定义目标视角"
+              aria-label="Custom goal lens"
               className="field h-10 md:w-36"
             >
               {customLenses.map((lens) => (
@@ -363,22 +554,94 @@ export default function TargetPicker({
               onClick={handleCustomConfirm}
               className="btn btn-secondary h-10 shrink-0 md:h-8"
             >
-              用这个目标
+              Use this goal
             </button>
           </div>
-        </details>
+            </details>
+          </section>
 
-        <details className="mt-2 rounded-lg border border-ink-700 bg-ink-900/50 px-3 py-2">
-          <summary className="cursor-pointer py-1 text-xs text-mist-500">
-            内置示例（无需 API）· {builtInExamples.length} 个
+          <aside id="what-you-get" className="hidden lg:block">
+            <div className="sticky top-4 flex flex-col gap-4">
+              <div className="panel p-5">
+                <p className="section-label">// What you get</p>
+                <div className="mt-4 space-y-3">
+                  {[
+                    ['01', 'Pick a decomposable goal', 'Three candidates, ranked by mechanism and process — not atomic facts'],
+                    ['02', 'Grow the prerequisite graph', 'Every node carries a source; expand one layer whenever something is unclear'],
+                    ['03', 'Derive it back', 'Check each warrant until the goal is reconstructed'],
+                  ].map(([step, title, desc]) => (
+                    <div key={step} className="flex gap-3 border-t border-ink-800 pt-3 first:border-t-0 first:pt-0">
+                      <span className="font-pixel text-[17px] leading-none text-peach-300">
+                        {step}
+                      </span>
+                      <div>
+                        <p className="text-sm font-medium leading-5 text-mist-200">{title}</p>
+                        <p className="mt-1 text-[11px] leading-5 text-mist-500">{desc}</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="panel p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="section-label">// A graph, not an article</p>
+                  <span className="badge badge-neutral">Preview</span>
+                </div>
+                <div className="mt-3 border border-ink-700 bg-ink-950 p-3">
+                  <div className="flex flex-col items-center gap-1.5">
+                    <div className="w-full border border-peach-400/50 bg-peach-400/10 px-2 py-1.5 text-center font-mono text-[10px] text-peach-300">
+                      GOAL: understand self-attention
+                    </div>
+                    <div className="h-2 w-px bg-ink-600" />
+                    <div className="grid w-full grid-cols-3 gap-1.5">
+                      {['Q / K / V', 'softmax', 'multi-head'].map((label) => (
+                        <div
+                          key={label}
+                          className="rounded border border-ink-700 bg-ink-850 px-1 py-1 text-center text-[10px] text-mist-400"
+                        >
+                          {label}
+                        </div>
+                      ))}
+                    </div>
+                    <div className="h-2 w-px bg-ink-600" />
+                    <div className="grid w-full grid-cols-2 gap-1.5">
+                      {['dot product', 'normalize'].map((label) => (
+                        <div
+                          key={label}
+                          className="rounded border border-dashed border-ink-700 bg-ink-900 px-1 py-1 text-center text-[10px] text-mist-500"
+                        >
+                          {label}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+                <p className="mt-3 text-xs leading-5 text-mist-500">
+                  The graph is the interface. The real work is deciding where to stop.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <span className="badge badge-neutral">Verbatim citation checks</span>
+                <span className="badge badge-neutral">External knowledge labelled</span>
+                <span className="badge badge-neutral">Markdown export</span>
+              </div>
+            </div>
+          </aside>
+        </div>
+
+        <details id="examples" className="mt-8 border border-ink-700 bg-ink-900/40 px-3 py-2">
+          <summary className="cursor-pointer py-1 font-mono text-[10px] uppercase tracking-[0.14em] text-mist-500">
+            // Built-in examples (no API) · {builtInExamples.length}
           </summary>
-          <div className="mt-2 grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
             {builtInExamples.map((example) => (
               <button
                 key={example.title}
                 type="button"
                 onClick={() => onLoadSample(example.graph)}
-                className="panel p-4 text-left transition-colors hover:border-accent-500"
+                className="panel p-4 text-left transition-colors hover:border-peach-300"
               >
                 <span className="badge badge-accent">{example.lensLabel}</span>
                 <h3 className="mt-2 text-sm font-semibold leading-5 text-mist-100">
@@ -389,6 +652,20 @@ export default function TargetPicker({
             ))}
           </div>
         </details>
+
+        <footer className="mt-10 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-ink-700 pt-4 font-mono text-[9px] uppercase tracking-[0.16em] text-mist-600">
+          <span className="text-mist-400">Backward // prerequisite graph</span>
+          <span className="text-ink-600">/</span>
+          <span>Plan backwards. Learn forwards.</span>
+          <nav className="ml-auto flex items-center gap-4">
+            <a href="#examples" className="transition-colors hover:text-peach-300">
+              Examples
+            </a>
+            <a href="#top" className="transition-colors hover:text-peach-300">
+              Top ↑
+            </a>
+          </nav>
+        </footer>
       </div>
     </div>
   )

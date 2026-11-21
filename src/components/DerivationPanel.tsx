@@ -23,7 +23,7 @@ interface DerivationPanelProps {
 }
 
 function sourceLabel(node: GraphNode | undefined): string {
-  return node?.external ? '外部知识' : '原文'
+  return node?.external ? 'External' : 'Source'
 }
 
 export default function DerivationPanel({
@@ -72,8 +72,8 @@ export default function DerivationPanel({
 
   const missingLabel = (nodes: GraphNode[]) =>
     nodes
-      .map((n) => `${n.title}${mastery[n.id] === 'skip' ? '（已跳过）' : ''}`)
-      .join('、')
+      .map((n) => `${n.title}${mastery[n.id] === 'skip' ? ' (skipped)' : ''}`)
+      .join(', ')
 
   const focusRow = (edge: GraphEdge) => {
     onFocusStep(edge.id)
@@ -103,7 +103,7 @@ export default function DerivationPanel({
                 disabled={!known || parentDerived}
                 onChange={() => onToggleCheck(edge.id)}
                 className="mt-0.5 h-4 w-4 shrink-0 accent-accent-500"
-                aria-label={`确认前置 ${child?.title ?? edge.from}`}
+                aria-label={`Confirm prerequisite ${child?.title ?? edge.from}`}
               />
               <span className="min-w-0 flex-1">
                 <span className="block break-words text-xs font-medium leading-4 text-mist-100">
@@ -118,7 +118,7 @@ export default function DerivationPanel({
               <span>{sourceLabel(child)}</span>
               {!known && (
                 <span className="text-warning-400">
-                  {skipped ? '已跳过，先解锁' : '先把它标懂'}
+                  {skipped ? 'Skipped — unskip first' : 'Mark it understood first'}
                 </span>
               )}
               <button
@@ -130,7 +130,7 @@ export default function DerivationPanel({
                 }}
                 className="btn h-7 rounded-full border-ink-600 px-2 text-[10px] leading-4 text-mist-300 hover:text-mist-100 disabled:opacity-40"
               >
-                还不懂
+                Not clear
               </button>
             </div>
           </li>
@@ -163,34 +163,34 @@ export default function DerivationPanel({
             }}
             className="btn btn-ghost h-8 px-1.5 text-xs text-mist-300 hover:text-mist-100"
           >
-            ← 返回列表
+            ← Back to list
           </button>
           <span className="text-[11px] text-mist-500">
-            已勾 {checkedCount}/{allSteps.length}
+            {checkedCount}/{allSteps.length} checked
           </span>
         </div>
         <h3 className="mt-2 break-words text-sm font-semibold leading-5 text-mist-100">
           {activeParent.title}
         </h3>
         <p className="mt-1 text-[11px] leading-4 text-mist-500">
-          子节点 → 父节点。required 与 supports 全部勾选后自动推导。
+Child → parent. Required and supports are all checked before the parent is derived.
         </p>
         {parentDerived ? (
           <p className="mt-2 rounded-lg border border-success-400/40 bg-success-400/10 p-2.5 text-sm text-success-400">
-            推导完成
+Derived
           </p>
         ) : (
           !eligibility.eligible &&
           eligibility.reason === 'missing_prereqs' && (
             <p className="mt-2 rounded-lg border border-warning-400/40 bg-warning-400/10 p-2.5 text-xs leading-5 text-warning-400">
-              还缺：{missingLabel(eligibility.missing)}
+Missing: {missingLabel(eligibility.missing)}
             </p>
           )
         )}
 
         <section className="mt-3">
           <h4 className="text-[11px] font-medium text-accent-400">
-            必学前置 · {steps.requiredSteps.length}
+Required prerequisites · {steps.requiredSteps.length}
           </h4>
           {steps.requiredSteps.length === 0 ? (
             <p className="mt-1 text-xs text-mist-500">—</p>
@@ -201,7 +201,7 @@ export default function DerivationPanel({
 
         <section className="mt-3">
           <h4 className="text-[11px] font-medium text-info-400">
-            支持材料 · {steps.supportSteps.length}
+Supporting evidence · {steps.supportSteps.length}
           </h4>
           {steps.supportSteps.length === 0 ? (
             <p className="mt-1 text-xs text-mist-500">—</p>
@@ -212,7 +212,7 @@ export default function DerivationPanel({
 
         <section className="mt-3 rounded-lg border border-danger-400/30 bg-danger-400/5 p-2">
           <h4 className="text-[11px] font-medium text-danger-400">
-            争议与反驳 · {steps.contradictions.length}
+Contradictions · {steps.contradictions.length}
           </h4>
           {steps.contradictions.length === 0 ? (
             <p className="mt-1 text-xs text-mist-500">—</p>
@@ -237,7 +237,7 @@ export default function DerivationPanel({
                         checked={acked}
                         onChange={() => onToggleContradiction(edge.id)}
                         className="mt-0.5 h-4 w-4 shrink-0 accent-danger-400"
-                        aria-label={`已看过反驳 ${child?.title ?? edge.from}`}
+                        aria-label={`Acknowledge contradiction ${child?.title ?? edge.from}`}
                       />
                       <span className="min-w-0 flex-1">
                         <span className="block break-words text-xs font-medium leading-4 text-danger-400">
@@ -249,7 +249,7 @@ export default function DerivationPanel({
                       </span>
                     </label>
                     <p className="mt-1 pl-6 text-[10px] text-mist-500">
-                      已看过反驳：{acked ? '已确认' : '未确认'} · 不阻塞推导
+Contradiction acknowledged: {acked ? 'yes' : 'no'} · does not block derivation
                     </p>
                   </li>
                 )
@@ -265,10 +265,9 @@ export default function DerivationPanel({
     <div className="flex flex-col">
       <div className="flex items-start justify-between gap-2">
         <div>
-          <h2 className="text-sm font-semibold text-mist-100">推导链</h2>
+          <h2 className="text-sm font-semibold text-mist-100">Derivation</h2>
           <p className="mt-1 text-[11px] leading-4 text-mist-500">
-            已推导 {derivedCount} 个节点 · 目标
-            {goalDerived ? '已达成' : '未达成'}
+            {derivedCount} nodes derived · goal {goalDerived ? 'reached' : 'not reached'}
           </p>
         </div>
         <span
@@ -276,19 +275,19 @@ export default function DerivationPanel({
             goalDerived ? 'badge-success' : 'badge-neutral'
           }`}
         >
-          {goalDerived ? '目标达成' : '进行中'}
+          {goalDerived ? 'Goal reached' : 'In progress'}
         </span>
       </div>
 
       {goalDerived && (
         <div className="mt-3 rounded-lg border border-success-400/40 bg-success-400/10 p-2.5">
-          <p className="text-sm font-medium text-success-400">目标达成</p>
+          <p className="text-sm font-medium text-success-400">Goal reached</p>
           <p className="mt-1 text-xs leading-5 text-mist-300">
-            已推出完整推导链。
+            The full derivation chain is complete.
           </p>
           {unacked > 0 && (
             <p className="mt-1 text-[11px] text-warning-400">
-              有 {unacked} 条反驳未确认（不阻塞）
+              {unacked} contradiction{unacked === 1 ? '' : 's'} not acknowledged (does not block)
             </p>
           )}
         </div>
@@ -296,13 +295,13 @@ export default function DerivationPanel({
 
       {!goalDerived && eligible.length === 0 && (
         <p className="mt-4 rounded-lg border border-dashed border-ink-600 bg-ink-900/50 p-3 text-xs leading-5 text-mist-500">
-          先把底层节点标懂，再逐层推导。
+Mark the bottom nodes as understood, then derive upward.
         </p>
       )}
 
       {eligible.length > 0 && (
         <section className="mt-4">
-          <h3 className="text-[11px] font-medium text-mist-500">可以推导</h3>
+          <h3 className="text-[11px] font-medium text-mist-500">Ready to derive</h3>
           <div className="mt-1.5 space-y-1.5">
             {eligible.map(({ node }) => {
               const steps = getSteps(graph, node.id)
@@ -322,11 +321,11 @@ export default function DerivationPanel({
                       {node.title}
                     </span>
                     <span className="shrink-0 text-[10px] text-success-400">
-                      可推导
+                      Ready
                     </span>
                   </span>
                   <span className="mt-1 block text-[10px] text-mist-500">
-                    已勾 {done}/{total} · 前置 {total} 项
+                    {done}/{total} checked · {total} step{total === 1 ? '' : 's'}
                   </span>
                 </button>
               )
@@ -337,7 +336,7 @@ export default function DerivationPanel({
 
       {!goalDerived && pending.length > 0 && (
         <section className="mt-4">
-          <h3 className="text-[11px] font-medium text-mist-500">还差什么</h3>
+          <h3 className="text-[11px] font-medium text-mist-500">Still missing</h3>
           <ul className="mt-1.5 space-y-1">
             {pending.map(({ node, info }) => (
               <li
@@ -346,7 +345,7 @@ export default function DerivationPanel({
               >
                 <p className="break-words text-xs text-mist-300">{node.title}</p>
                 <p className="mt-0.5 break-words text-[10px] leading-4 text-mist-500">
-                  缺：{missingLabel(info.missing)}
+Missing: {missingLabel(info.missing)}
                 </p>
               </li>
             ))}
@@ -357,7 +356,7 @@ export default function DerivationPanel({
       {chain && (
         <section className="mt-4">
           <h3 className="text-[11px] font-medium text-mist-500">
-            完整推导链（按推导顺序）
+Full derivation chain (in order)
           </h3>
           <p className="mt-1 break-words text-[10px] leading-4 text-mist-500">
             {chain.nodes.map((n) => n.title).join(' → ')}
@@ -365,7 +364,7 @@ export default function DerivationPanel({
 
           {chain.edges.filter((e) => e.type === 'requires').length > 0 && (
             <div className="mt-2">
-              <h4 className="text-[10px] font-medium text-accent-400">必学</h4>
+              <h4 className="text-[10px] font-medium text-accent-400">Required</h4>
               <ul className="mt-1 space-y-1">
                 {chain.edges
                   .filter((e) => e.type === 'requires')
@@ -395,7 +394,7 @@ export default function DerivationPanel({
 
           {chain.edges.filter((e) => e.type === 'supports').length > 0 && (
             <div className="mt-2">
-              <h4 className="text-[10px] font-medium text-info-400">支持</h4>
+              <h4 className="text-[10px] font-medium text-info-400">Support</h4>
               <ul className="mt-1 space-y-1">
                 {chain.edges
                   .filter((e) => e.type === 'supports')
@@ -425,7 +424,7 @@ export default function DerivationPanel({
 
           {chain.contradictions.length > 0 && (
             <div className="mt-2">
-              <h4 className="text-[10px] font-medium text-danger-400">反驳</h4>
+              <h4 className="text-[10px] font-medium text-danger-400">Contradiction</h4>
               <ul className="mt-1 space-y-1">
                 {chain.contradictions.map((edge) => {
                   const child = byId.get(edge.from)
@@ -446,13 +445,13 @@ export default function DerivationPanel({
                           checked={acked}
                           onChange={() => onToggleContradiction(edge.id)}
                           className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-danger-400"
-                          aria-label={`已看过反驳 ${child?.title ?? edge.from}`}
+                          aria-label={`Acknowledge contradiction ${child?.title ?? edge.from}`}
                         />
                         <span className="break-words text-[11px] leading-4 text-mist-300">
                           {child?.title ?? edge.from} →{' '}
                           {byId.get(edge.to)?.title ?? edge.to}
                           <span className="block text-[10px] text-mist-500">
-                            已看过反驳：{acked ? '已确认' : '未确认'}
+                            Acknowledged: {acked ? 'yes' : 'no'}
                           </span>
                         </span>
                       </label>

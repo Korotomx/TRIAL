@@ -1,16 +1,16 @@
 import type { ExternalSource } from '../types/graph'
 
 const kindLabels: Record<ExternalSource['kind'], string> = {
-  paper: '论文',
-  blog: '博客',
-  textbook: '教材',
-  docs: '文档',
+  paper: 'Paper',
+  blog: 'Blog',
+  textbook: 'Textbook',
+  docs: 'Docs',
 }
 
 const trustLabels: Record<ExternalSource['trust'], string> = {
-  high: '高可信',
-  medium: '中可信',
-  low: '低可信',
+  high: 'High trust',
+  medium: 'Medium trust',
+  low: 'Low trust',
 }
 
 const trustClasses: Record<ExternalSource['trust'], string> = {
@@ -56,7 +56,7 @@ export default function ExternalRefs({
                 <span className={`badge ${trustClasses[source.trust]}`}>
                   {trustLabels[source.trust]}
                 </span>
-                {dead && <span className="badge badge-danger">可能已失效</span>}
+                {dead && <span className="badge badge-danger">May be unreachable</span>}
               </div>
               {source.trustReason && (
                 <p className="mt-1 break-words text-[11px] leading-4 text-mist-500">
@@ -68,7 +68,7 @@ export default function ExternalRefs({
         })}
       </ul>
       <p className="mt-1.5 text-[11px] leading-4 text-mist-500">
-        外部参考·未核验，可能失效
+External reference · unverified, may be unreachable
       </p>
     </div>
   )

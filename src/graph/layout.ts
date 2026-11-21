@@ -1,7 +1,7 @@
 import ELK from 'elkjs/lib/elk.bundled.js'
 import type { Edge, MarkerType, Node } from '@xyflow/react'
 import type { CSSProperties } from 'react'
-import type { GraphData, GraphEdge, GraphNode } from '../types/graph'
+import type { FigureRef, GraphData, GraphEdge, GraphNode } from '../types/graph'
 import type { MasteryState } from './visibility'
 
 export interface RoutePoint {
@@ -31,6 +31,9 @@ export type GraphNodeFlow = Node<
     onOpenEvidence?: () => void
     canExplainExternal?: boolean
     onExplainExternal?: () => void
+    figures?: FigureRef[]
+    showMicroOverlay?: boolean
+    justExpanded?: boolean
   },
   'graphNode'
 >

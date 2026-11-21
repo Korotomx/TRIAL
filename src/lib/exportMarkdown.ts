@@ -5,12 +5,12 @@ import { getFinalChain } from '../graph/derivation.ts'
 import { confidenceLine } from './confidence.ts'
 
 const lensLabels: Record<Lens, string> = {
-  argument: '论证',
-  concept: '概念',
-  method: '方法',
-  chronology: '时序',
-  theme: '主题',
-  critique: '批判',
+  argument: 'argument',
+  concept: 'concept',
+  method: 'method',
+  chronology: 'chronology',
+  theme: 'theme',
+  critique: 'critique',
 }
 
 function today(): string {
@@ -19,7 +19,7 @@ function today(): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
 }
 
-const trustLabels = { high: '高', medium: '中', low: '低' } as const
+const trustLabels = { high: 'high', medium: 'medium', low: 'low' } as const
 
 function mermaidLabel(title: string): string {
   const short = title.length > 18 ? `${title.slice(0, 18)}…` : title
@@ -28,7 +28,7 @@ function mermaidLabel(title: string): string {
 
 export function planFilename(target: string, date = today()): string {
   const safe = target.replace(/[/\\:*?"<>|]/g, '-')
-  return `prereq-学习计划-${safe}-${date}.md`
+  return `backward-plan-${safe}-${date}.md`
 }
 
 export function buildLearningPlanMarkdown(
@@ -72,7 +72,7 @@ export function buildLearningPlanMarkdown(
   const skipNodes = graph.nodes.filter((n) => stateOf(n) === 'skip')
 
   const lines: string[] = []
-  lines.push(`# 先修学习计划：${graph.target}`)
+  lines.push(`# Backward learning plan: ${graph.target}`)
   lines.push('')
   const goalNode = graph.nodes.find((n) => n.type === 'goal')
   if (goalNode) {
@@ -80,59 +80,70 @@ export function buildLearningPlanMarkdown(
     lines.push('')
   }
   lines.push(
-    `> 视角 ${lensLabels[graph.lens]} · 生成于 ${today()} · 已跳过 ${skipNodes.length} 项`,
+    `> Lens: ${lensLabels[graph.lens]} · generated ${today()} · skipped ${skipNodes.length}`,
   )
   lines.push('')
-  lines.push('## 关键路径（按先修顺序）')
+  lines.push('## Critical path (prerequisite order)')
   path.forEach((n, i) => {
-    const effort = n.effortMin !== undefined ? `（约 ${n.effortMin} 分钟）` : ''
+    const effort = n.effortMin !== undefined ? ` (~${n.effortMin} min)` : ''
     lines.push(`${i + 1}. **${n.title}**${effort}`)
-    lines.push(`   - 一句话：${n.oneLine}`)
-    lines.push(`   - 为什么需要：${n.whyNeeded}`)
+    lines.push(`   - One line: ${n.oneLine}`)
+    lines.push(`   - Why needed: ${n.whyNeeded}`)
+    if (n.micro?.caption) {
+      lines.push(`   - Diagram: ${n.micro.caption}`)
+    }
+    if (n.micro?.kind === 'figure' && n.micro.figureId) {
+      const figure = graph.figures?.find((f) => f.id === n.micro?.figureId)
+      if (figure) {
+        lines.push(`   - Figure: arXiv — ${figure.url}`)
+      }
+    }
     if (n.external) {
-      lines.push(`   - 外部知识（非原文）：${n.sourceNote ?? ''}`)
+      lines.push(
+        `   - External knowledge (not in source${n.illustrative ? ' · illustrative' : ''}): ${n.sourceNote ?? ''}`,
+      )
       for (const ref of n.externalSources ?? []) {
         lines.push(
-          `   - 参考：${ref.title} — ${ref.url}（可信度：${trustLabels[ref.trust]}）`,
+          `   - Reference: ${ref.title} — ${ref.url} (trust: ${trustLabels[ref.trust]})`,
         )
       }
       lines.push(
-        `   - 模型自评 ${(n.confidence * 100).toFixed(0)}%（外部知识，未通过原文核验）`,
+        `   - Model self-rating ${(n.confidence * 100).toFixed(0)}% (external${n.illustrative ? ' · illustrative' : ''}, not verified against source)`,
       )
     } else {
       if (n.source) {
         lines.push(
-          `   - 原文：${n.source.section ?? n.source.docId} — "${n.source.quote}"`,
+          `   - Source: ${n.source.section ?? n.source.docId} — "${n.source.quote}"`,
         )
       }
       lines.push(`   - ${confidenceLine(n.confidence, n.source)}`)
       if (n.source?.supportReason) {
-        lines.push(`   - 理由：${n.source.supportReason}`)
+        lines.push(`   - Reason: ${n.source.supportReason}`)
       }
     }
   })
   lines.push('')
   const chain = getFinalChain(graph, derivation)
-  lines.push('## 推导链')
+  lines.push('## Derivation')
   if (chain.edges.length === 0) {
-    lines.push('- （暂无推导）')
+    lines.push('- (none yet)')
   } else {
     for (const edge of chain.edges) {
       const from = byId.get(edge.from)
       const to = byId.get(edge.to)
       if (!from || !to) continue
       const box = edgeChecks[edge.id] === true ? '[x]' : '[ ]'
-      const source = from.external ? '外部知识' : '原文'
+      const source = from.external ? 'external' : 'source'
       lines.push(
-        `- ${box} ${from.title} → ${to.title}：${edge.warrant}（${source}）`,
+        `- ${box} ${from.title} → ${to.title}: ${edge.warrant} (${source})`,
       )
     }
   }
   lines.push('')
-  lines.push('## 争议与反驳')
+  lines.push('## Contradictions')
   const contradictions = graph.edges.filter((e) => e.type === 'contradicts')
   if (contradictions.length === 0) {
-    lines.push('- （暂无）')
+    lines.push('- (none)')
   } else {
     for (const edge of contradictions) {
       const from = byId.get(edge.from)
@@ -140,28 +151,28 @@ export function buildLearningPlanMarkdown(
       if (!from || !to) continue
       const acked = contradictionAcks[edge.id] === true
       lines.push(
-        `- ${acked ? '[x]' : '[ ]'} ${from.title} → ${to.title}：${edge.warrant}（${acked ? '已确认' : '未确认'}）`,
+        `- ${acked ? '[x]' : '[ ]'} ${from.title} → ${to.title}: ${edge.warrant} (${acked ? 'acknowledged' : 'not acknowledged'})`,
       )
     }
   }
   lines.push('')
-  lines.push('## 直接懂了')
+  lines.push('## Marked understood directly')
   const directKnown = graph.nodes.filter(
     (n) => stateOf(n) === 'known' && derivation[n.id] !== true,
   )
   if (directKnown.length === 0) {
-    lines.push('- （暂无）')
+    lines.push('- (none)')
   } else {
     for (const n of directKnown) lines.push(`- ${n.title}`)
   }
   lines.push('')
-  lines.push('## 已掌握')
+  lines.push('## Understood')
   for (const n of knownNodes) lines.push(`- ${n.title}`)
   lines.push('')
-  lines.push('## 已跳过')
+  lines.push('## Skipped')
   for (const n of skipNodes) lines.push(`- ${n.title}`)
   lines.push('')
-  lines.push('## 依赖图')
+  lines.push('## Dependency graph')
   lines.push('```mermaid')
   lines.push('flowchart BT')
 
