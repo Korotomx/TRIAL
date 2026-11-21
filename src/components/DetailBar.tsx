@@ -11,6 +11,7 @@ interface DetailBarProps {
   onReset: () => void
   canExport: boolean
   onExport: () => void
+  onOpenDerivation: () => void
 }
 
 export default function DetailBar({
@@ -26,6 +27,7 @@ export default function DetailBar({
   onReset,
   canExport,
   onExport,
+  onOpenDerivation,
 }: DetailBarProps) {
   return (
     <div className="panel flex flex-wrap items-center gap-2 px-3 py-2 md:flex-nowrap md:gap-4 md:px-4">
@@ -51,6 +53,13 @@ export default function DetailBar({
           />
           {strictSource ? '仅原文（不补外部知识）' : '仅原文'}
         </label>
+        <button
+          type="button"
+          onClick={onOpenDerivation}
+          className="btn btn-sm h-10 border-accent-600 bg-accent-500/15 text-accent-400 hover:bg-accent-500/25 md:h-7"
+        >
+          推导链
+        </button>
       </div>
       <div className="flex w-full items-center gap-2 md:contents">
         <button

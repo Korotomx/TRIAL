@@ -40,9 +40,16 @@ import {
   saveSnapshot,
   type PrereqSnapshot,
 } from '../lib/persistence'
+import {
+  deriveReadyParents,
+  getFinalChain,
+  type DerivationState,
+  type EdgeCheckState,
+} from '../graph/derivation'
 import GraphNodeCard from './GraphNode'
 import RoutedEdge from './RoutedEdge'
 import Inspector from './Inspector'
+import DerivationPanel from './DerivationPanel'
 import EvidenceDrawer from './EvidenceDrawer'
 import DetailBar from './DetailBar'
 import TargetPicker from './TargetPicker'
@@ -102,6 +109,11 @@ interface ExpandOutcome {
   added: GraphNode[]
 }
 
+interface HistoryEntry {
+  mastery: Record<string, MasteryState>
+  derived: DerivationState
+}
+
 const LOST_STATUSES: ReadonlySet<DecompositionStatus> = new Set([
   ...DEAD_END_STATUSES,
   'ill_structured',
@@ -136,9 +148,16 @@ export default function Canvas() {
   const [onlyMainline, setOnlyMainline] = useState(false)
   const [strictSource, setStrictSource] = useState(false)
   const [mastery, setMastery] = useState<Record<string, MasteryState>>({})
-  const [history, setHistory] = useState<Array<Record<string, MasteryState>>>(
-    [],
+  const [derived, setDerived] = useState<DerivationState>({})
+  const [edgeChecks, setEdgeChecks] = useState<EdgeCheckState>({})
+  const [contradictionAcks, setContradictionAcks] = useState<
+    Record<string, boolean>
+  >({})
+  const [panelTab, setPanelTab] = useState<'inspector' | 'derivation'>(
+    'inspector',
   )
+  const [focusEdgeId, setFocusEdgeId] = useState<string | null>(null)
+  const [history, setHistory] = useState<HistoryEntry[]>([])
   const rfInstance = useRef<ReactFlowInstance<GraphNodeFlow, Edge> | null>(null)
 
   const snapshotKey = graph
@@ -148,8 +167,11 @@ export default function Canvas() {
     : null
 
   const neededIds = useMemo(
-    () => (graph ? computeNeededIds(graph, mastery) : new Set<string>()),
-    [graph, mastery],
+    () =>
+      graph
+        ? computeNeededIds(graph, mastery, derived)
+        : new Set<string>(),
+    [graph, mastery, derived],
   )
   const visibleIds = useMemo(() => {
     if (!graph) return new Set<string>()
@@ -206,6 +228,20 @@ export default function Canvas() {
   }, [])
 
   useEffect(() => {
+    if (!graph) return
+    const result = deriveReadyParents(graph, mastery, derived, edgeChecks)
+    if (!result.changed) return
+    setDerived(result.derived)
+    setMastery(result.mastery)
+  }, [graph, mastery, derived, edgeChecks])
+
+  useEffect(() => {
+    if (!graph) return
+    const goal = graph.nodes.find((n) => n.type === 'goal')
+    if (goal && derived[goal.id] === true) setFocusEdgeId(null)
+  }, [graph, derived])
+
+  useEffect(() => {
     if (!graph || !snapshotKey) return
     if (suppressSaveRef.current === snapshotKey) {
       suppressSaveRef.current = null
@@ -220,6 +256,9 @@ export default function Canvas() {
         updatedAt: Date.now(),
         graph,
         mastery,
+        derived,
+        edgeChecks,
+        contradictionAcks,
         strictSource,
         onlyMainline,
         paperText,
@@ -227,7 +266,18 @@ export default function Canvas() {
       })
     }, 600)
     return () => clearTimeout(timer)
-  }, [graph, mastery, strictSource, onlyMainline, paperText, graphMode, snapshotKey])
+  }, [
+    graph,
+    mastery,
+    derived,
+    edgeChecks,
+    contradictionAcks,
+    strictSource,
+    onlyMainline,
+    paperText,
+    graphMode,
+    snapshotKey,
+  ])
 
   const showToast = (message: string) =>
     setToast({ key: Date.now(), message })
@@ -534,6 +584,11 @@ export default function Canvas() {
     setGraph(nextGraph)
     setPaperText(text)
     setMastery({ goal: 'unknown' })
+    setDerived({})
+    setEdgeChecks({})
+    setContradictionAcks({})
+    setPanelTab('inspector')
+    setFocusEdgeId(null)
     setHistory([])
     setSelectedNodeId(null)
     setEvidenceNodeId(null)
@@ -557,6 +612,11 @@ export default function Canvas() {
     setSelectedCandidateIndex(index)
     setGraph(nextGraph)
     setMastery({ goal: 'unknown' })
+    setDerived({})
+    setEdgeChecks({})
+    setContradictionAcks({})
+    setPanelTab('inspector')
+    setFocusEdgeId(null)
     setHistory([])
     setSelectedNodeId(null)
     setEvidenceNodeId(null)
@@ -579,6 +639,9 @@ export default function Canvas() {
         updatedAt: Date.now(),
         graph,
         mastery,
+        derived,
+        edgeChecks,
+        contradictionAcks,
         strictSource,
         onlyMainline,
         paperText,
@@ -587,6 +650,11 @@ export default function Canvas() {
     }
     setGraph(null)
     setMastery({})
+    setDerived({})
+    setEdgeChecks({})
+    setContradictionAcks({})
+    setPanelTab('inspector')
+    setFocusEdgeId(null)
     setHistory([])
     setSelectedNodeId(null)
     setEvidenceNodeId(null)
@@ -603,6 +671,11 @@ export default function Canvas() {
     setMastery(
       Object.fromEntries(nextGraph.nodes.map((n) => [n.id, n.mastery])),
     )
+    setDerived({})
+    setEdgeChecks({})
+    setContradictionAcks({})
+    setPanelTab('inspector')
+    setFocusEdgeId(null)
     setHistory([])
     setSelectedNodeId(null)
     setOnlyMainline(false)
@@ -616,6 +689,11 @@ export default function Canvas() {
     setGraphMode(snapshot.graphMode)
     setGraph(snapshot.graph)
     setMastery(snapshot.mastery)
+    setDerived(snapshot.derived)
+    setEdgeChecks(snapshot.edgeChecks)
+    setContradictionAcks(snapshot.contradictionAcks)
+    setPanelTab('inspector')
+    setFocusEdgeId(null)
     setStrictSource(snapshot.strictSource)
     setOnlyMainline(snapshot.onlyMainline)
     setPaperText(snapshot.paperText)
@@ -656,30 +734,103 @@ export default function Canvas() {
 
   const selectedNode =
     graph.nodes.find((n) => n.id === selectedNodeId) ?? null
-  const displayNodes: GraphNodeFlow[] = allNodes
-    .filter((n) => visibleIds.has(n.id))
-    .map((n) => ({
-      ...n,
-      selected: n.id === selectedNodeId,
-      data: {
-        ...n.data,
-        masteryState: mastery[n.id],
-        canFetchExpand: canFetchExpandFor(n.data.node),
-        expanding: expandingId === n.id,
-        onFetchExpand: () => void handleExpandNode(n.id),
-        onOpenEvidence: () => setEvidenceNodeId(n.id),
-        canExplainExternal: canExplainExternalFor(n.data.node),
-        onExplainExternal: () => void handleExpandNode(n.id),
-      },
-    }))
-  const displayEdges = allEdges.filter(
-    (e) => visibleIds.has(e.source) && visibleIds.has(e.target),
+  const goalNode = graph.nodes.find((n) => n.id === 'goal') ?? null
+  const goalDerived = goalNode !== null && derived[goalNode.id] === true
+  const unackedContradictions = graph.edges.filter(
+    (e) => e.type === 'contradicts' && contradictionAcks[e.id] !== true,
+  ).length
+  const finalChain = goalDerived ? getFinalChain(graph, derived) : null
+  const chainNodeIds = new Set(finalChain?.nodes.map((n) => n.id) ?? [])
+  const chainEdgeIds = new Set(finalChain?.edges.map((e) => e.id) ?? [])
+  const focusEdge =
+    focusEdgeId !== null
+      ? (graph.edges.find((e) => e.id === focusEdgeId) ?? null)
+      : null
+  const focusNodeIds = new Set(
+    focusEdge ? [focusEdge.from, focusEdge.to] : [],
   )
 
-  const pushHistory = () => setHistory((prev) => [...prev, mastery])
+  const displayNodes: GraphNodeFlow[] = allNodes
+    .filter((n) => visibleIds.has(n.id))
+    .map((n) => {
+      const dimmed = focusEdge
+        ? !focusNodeIds.has(n.id)
+        : goalDerived
+          ? !chainNodeIds.has(n.id)
+          : false
+      return {
+        ...n,
+        selected: n.id === selectedNodeId,
+        style: dimmed ? { opacity: 0.35 } : undefined,
+        data: {
+          ...n.data,
+          masteryState: mastery[n.id],
+          derived: derived[n.id] === true,
+          directKnown: mastery[n.id] === 'known' && derived[n.id] !== true,
+          chainHighlight: focusEdge
+            ? focusNodeIds.has(n.id)
+            : goalDerived && chainNodeIds.has(n.id),
+          canFetchExpand: canFetchExpandFor(n.data.node),
+          expanding: expandingId === n.id,
+          onFetchExpand: () => void handleExpandNode(n.id),
+          onOpenEvidence: () => setEvidenceNodeId(n.id),
+          canExplainExternal: canExplainExternalFor(n.data.node),
+          onExplainExternal: () => void handleExpandNode(n.id),
+        },
+      }
+    })
+  const displayEdges = allEdges
+    .filter((e) => visibleIds.has(e.source) && visibleIds.has(e.target))
+    .map((e) => {
+      if (focusEdge) {
+        if (e.id === focusEdge.id) {
+          return {
+            ...e,
+            zIndex: 5,
+            style: {
+              ...e.style,
+              stroke: '#a78bfa',
+              strokeWidth: 2.5,
+              strokeDasharray: undefined,
+              opacity: 1,
+            },
+          }
+        }
+        return { ...e, style: { ...e.style, opacity: 0.12 } }
+      }
+      if (goalDerived) {
+        if (chainEdgeIds.has(e.id)) {
+          return {
+            ...e,
+            zIndex: 4,
+            style: {
+              ...e.style,
+              stroke: '#22c55e',
+              strokeWidth: 2,
+              opacity: 1,
+            },
+          }
+        }
+        return { ...e, style: { ...e.style, opacity: 0.2 } }
+      }
+      return e
+    })
+
+  const pushHistory = () =>
+    setHistory((prev) => [...prev, { mastery, derived }])
+
+  const clearDerived = (id: string) => {
+    setDerived((prev) => {
+      if (prev[id] !== true) return prev
+      const next = { ...prev }
+      delete next[id]
+      return next
+    })
+  }
 
   const handleToggleKnown = (id: string) => {
     pushHistory()
+    clearDerived(id)
     setMastery({
       ...mastery,
       [id]: mastery[id] === 'known' ? 'unknown' : 'known',
@@ -688,13 +839,49 @@ export default function Canvas() {
 
   const handleMarkSkip = (id: string) => {
     pushHistory()
+    clearDerived(id)
     setMastery({ ...mastery, [id]: 'skip' })
+  }
+
+  const handleToggleCheck = (edgeId: string) => {
+    setEdgeChecks((prev) => {
+      const next = { ...prev }
+      if (next[edgeId]) delete next[edgeId]
+      else next[edgeId] = true
+      return next
+    })
+  }
+
+  const handleToggleContradiction = (edgeId: string) => {
+    setContradictionAcks((prev) => {
+      const next = { ...prev }
+      if (next[edgeId]) delete next[edgeId]
+      else next[edgeId] = true
+      return next
+    })
+  }
+
+  const handleChildUnknown = (id: string) => {
+    pushHistory()
+    clearDerived(id)
+    setMastery({ ...mastery, [id]: 'unknown' })
+    setPanelTab('inspector')
+    setSelectedNodeId(id)
+    setFocusEdgeId(null)
+  }
+
+  const handleTabChange = (tab: 'inspector' | 'derivation') => {
+    setPanelTab(tab)
+    if (tab === 'inspector') setFocusEdgeId(null)
   }
 
   const handleUndo = () => {
     if (history.length === 0) return
-    setMastery(history[history.length - 1])
+    const previous = history[history.length - 1]
+    setMastery(previous.mastery)
+    setDerived(previous.derived)
     setHistory(history.slice(0, -1))
+    setFocusEdgeId(null)
   }
 
   const handleReset = () => {
@@ -706,6 +893,10 @@ export default function Canvas() {
     setMastery(
       Object.fromEntries(graph.nodes.map((n) => [n.id, 'unknown'])),
     )
+    setDerived({})
+    setEdgeChecks({})
+    setContradictionAcks({})
+    setFocusEdgeId(null)
   }
 
   const knownCount = Object.values(mastery).filter((m) => m === 'known').length
@@ -715,11 +906,16 @@ export default function Canvas() {
     if (!graph) return
     downloadMarkdown(
       planFilename(graph.target),
-      buildLearningPlanMarkdown(graph, mastery),
+      buildLearningPlanMarkdown(
+        graph,
+        mastery,
+        derived,
+        edgeChecks,
+        contradictionAcks,
+      ),
     )
   }
 
-  const goalNode = graph.nodes.find((n) => n.id === 'goal') ?? null
   const goalDeadEnd =
     graphMode === 'live' &&
     goalNode !== null &&
@@ -739,6 +935,21 @@ export default function Canvas() {
 
   return (
     <div className="flex h-full flex-col gap-3">
+      {goalDerived && (
+        <div className="rounded-xl border border-success-400/40 bg-success-400/10 p-3">
+          <p className="text-sm font-medium leading-5 text-success-400">
+            目标达成：{graph.target}
+          </p>
+          <p className="mt-1 text-xs leading-5 text-mist-300">
+            完整推导链已在画布高亮，可在「推导链」面板查看。
+          </p>
+          {unackedContradictions > 0 && (
+            <p className="mt-1 text-xs text-warning-400">
+              有 {unackedContradictions} 条反驳未确认（不阻塞推导）
+            </p>
+          )}
+        </div>
+      )}
       {showRecovery && (
         <div className="rounded-xl border border-warning-400/40 bg-warning-400/10 p-4">
           <p className="text-sm font-medium leading-5 text-warning-400">
@@ -827,8 +1038,16 @@ export default function Canvas() {
                 rfInstance.current = instance
                 requestAnimationFrame(() => instance.fitView())
               }}
-              onNodeClick={(_, node) => setSelectedNodeId(node.data.node.id)}
-              onPaneClick={() => setSelectedNodeId(null)}
+              onNodeClick={(_, node) => {
+                setSelectedNodeId(node.data.node.id)
+                setPanelTab('inspector')
+                setFocusEdgeId(null)
+              }}
+              onPaneClick={() => {
+                setSelectedNodeId(null)
+                setPanelTab('inspector')
+                setFocusEdgeId(null)
+              }}
               minZoom={0.2}
             >
               <Background gap={24} color="#1F2A3D" />
@@ -852,6 +1071,22 @@ export default function Canvas() {
         <Inspector
           node={selectedNode}
           graph={graph}
+          tab={panelTab}
+          onTabChange={handleTabChange}
+          derivation={
+            <DerivationPanel
+              graph={graph}
+              mastery={mastery}
+              derived={derived}
+              edgeChecks={edgeChecks}
+              contradictionAcks={contradictionAcks}
+              focusEdgeId={focusEdgeId}
+              onToggleCheck={handleToggleCheck}
+              onToggleContradiction={handleToggleContradiction}
+              onChildUnknown={handleChildUnknown}
+              onFocusStep={setFocusEdgeId}
+            />
+          }
           onClose={() => setSelectedNodeId(null)}
           masteryState={selectedNode ? mastery[selectedNode.id] : 'unknown'}
           onToggleKnown={() => selectedNode && handleToggleKnown(selectedNode.id)}
@@ -895,6 +1130,7 @@ export default function Canvas() {
         onReset={handleReset}
         canExport={graph !== null}
         onExport={handleExport}
+        onOpenDerivation={() => handleTabChange('derivation')}
       />
     </div>
   )

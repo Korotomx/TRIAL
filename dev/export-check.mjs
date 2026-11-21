@@ -10,10 +10,13 @@ const baseMastery = Object.fromEntries(
 )
 const section = (md, from, to) => md.slice(md.indexOf(from), md.indexOf(to))
 
-const md = buildLearningPlanMarkdown(sampleGraph, baseMastery)
+const md = buildLearningPlanMarkdown(sampleGraph, baseMastery, {}, {}, {})
 assert.ok(md.includes('# 先修学习计划'))
 assert.ok(md.includes('## 已掌握'))
 assert.ok(md.includes('## 已跳过'))
+assert.ok(md.includes('## 推导链'))
+assert.ok(md.includes('## 争议与反驳'))
+assert.ok(md.includes('## 直接懂了'))
 assert.ok(md.includes('```mermaid'))
 assert.ok(md.includes('flowchart BT'))
 assert.ok(md.includes('-.->'), 'supports edge rendered dashed')
@@ -34,19 +37,32 @@ for (const title of order) {
 }
 
 // known qkv: leaves the critical path, lands in 已掌握, gets classDef.
-const knownMd = buildLearningPlanMarkdown(sampleGraph, {
-  ...baseMastery,
-  qkv: 'known',
-})
+const knownMd = buildLearningPlanMarkdown(
+  sampleGraph,
+  {
+    ...baseMastery,
+    qkv: 'known',
+  },
+  {},
+  {},
+  {},
+)
 assert.ok(!section(knownMd, '## 关键路径', '## 已掌握').includes('**Query / Key / Value**'))
 assert.ok(section(knownMd, '## 已掌握', '## 已跳过').includes('- Query / Key / Value'))
+assert.ok(section(knownMd, '## 直接懂了', '## 已掌握').includes('- Query / Key / Value'))
 assert.ok(knownMd.includes('classDef known'))
 
 // skip softmax: excluded from path and mermaid, listed in 已跳过.
-const skipMd = buildLearningPlanMarkdown(sampleGraph, {
-  ...baseMastery,
-  softmax: 'skip',
-})
+const skipMd = buildLearningPlanMarkdown(
+  sampleGraph,
+  {
+    ...baseMastery,
+    softmax: 'skip',
+  },
+  {},
+  {},
+  {},
+)
 assert.ok(!section(skipMd, '## 关键路径', '## 已掌握').includes('**softmax 归一化**'))
 assert.ok(section(skipMd, '## 已跳过', '## 依赖图').includes('- softmax 归一化'))
 assert.ok(!skipMd.slice(skipMd.indexOf('```mermaid')).includes('softmax'))

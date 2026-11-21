@@ -14,6 +14,9 @@ export interface PrereqSnapshot extends SnapshotMeta {
   version: 1
   graph: GraphData
   mastery: Record<string, MasteryState>
+  derived: Record<string, boolean>
+  edgeChecks: Record<string, boolean>
+  contradictionAcks: Record<string, boolean>
   strictSource: boolean
   onlyMainline: boolean
   paperText: string
@@ -62,12 +65,38 @@ export function saveSnapshot(snapshot: PrereqSnapshot): boolean {
   }
 }
 
+function normalizeFlags(value: unknown): Record<string, boolean> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return {}
+  }
+  const out: Record<string, boolean> = {}
+  for (const [key, flag] of Object.entries(value)) {
+    if (flag === true) out[key] = true
+  }
+  return out
+}
+
 export function loadSnapshot(key: string): PrereqSnapshot | null {
   try {
     const raw = window.localStorage.getItem(key)
     if (!raw) return null
     const parsed: unknown = JSON.parse(raw)
-    return isSnapshot(parsed) ? parsed : null
+    if (!isSnapshot(parsed)) return null
+    const snapshot = parsed as PrereqSnapshot & {
+      derived?: unknown
+      edgeChecks?: unknown
+      contradictionAcks?: unknown
+    }
+    const derived = normalizeFlags(snapshot.derived)
+    const mastery = { ...snapshot.mastery }
+    for (const id of Object.keys(derived)) mastery[id] = 'known'
+    return {
+      ...snapshot,
+      mastery,
+      derived,
+      edgeChecks: normalizeFlags(snapshot.edgeChecks),
+      contradictionAcks: normalizeFlags(snapshot.contradictionAcks),
+    }
   } catch {
     return null
   }

@@ -22,6 +22,9 @@ export type GraphNodeFlow = Node<
   {
     node: GraphNode
     masteryState?: MasteryState
+    derived?: boolean
+    directKnown?: boolean
+    chainHighlight?: boolean
     canFetchExpand?: boolean
     expanding?: boolean
     onFetchExpand?: () => void

@@ -48,6 +48,9 @@ export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlo
   const {
     node,
     masteryState,
+    derived = false,
+    directKnown = false,
+    chainHighlight = false,
     canFetchExpand = false,
     expanding = false,
     onFetchExpand,
@@ -69,8 +72,8 @@ export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlo
           : cardBorderClass(node.status)
       } ${
         node.status === 'unknown' ? 'bg-ink-900' : 'bg-ink-850'
-      } shadow-lg ${selected ? 'ring-2 ring-accent-400' : ''} ${
-        isKnown ? 'opacity-60' : ''
+      } shadow-lg ${selected ? 'ring-2 ring-accent-400' : chainHighlight ? 'ring-1 ring-success-400/50' : ''} ${
+        directKnown ? 'opacity-60' : ''
       }`}
     >
       {isKnown && (
@@ -111,6 +114,11 @@ export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlo
           ?
         </span>
       )}
+      {derived && (
+        <span className="badge absolute -bottom-2 right-3 z-10 whitespace-nowrap rounded-full border border-success-400/40 bg-ink-800 px-1.5 text-[9px] leading-4 text-success-400">
+          推导完成
+        </span>
+      )}
       <Handle type="target" position={Position.Bottom} />
       <div className="h-1 shrink-0 rounded-t-lg" style={{ backgroundColor: barColor }} />
       <div className="flex min-h-0 flex-1 flex-col px-3 py-1.5">
@@ -120,14 +128,19 @@ export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlo
         <p className="line-clamp-2 text-xs leading-4 text-mist-500" title={node.oneLine}>
           {node.oneLine}
         </p>
-        <div className="mt-auto flex items-center justify-between">
-          <span className="text-[10px] text-mist-500">
+        <div className="mt-auto flex items-center justify-between gap-1">
+          <span className="truncate text-[10px] text-mist-500">
             {node.external
               ? externalRefCount > 0
                 ? `参考 ${externalRefCount}`
                 : ''
               : (node.source?.section ?? '')}
           </span>
+          {directKnown && (
+            <span className="shrink-0 text-[9px] leading-4 text-success-400">
+              直接懂了
+            </span>
+          )}
           <span
             className={`h-2 w-2 rounded-full ${confidenceDotClass(node.confidence)}`}
             title={`模型自评 ${Math.round(node.confidence * 100)}% · ${

@@ -14,7 +14,8 @@
     "check:examples": "node dev/examples-check.mjs",
     "check:targets": "node dev/targets-check.mjs",
     "check:external": "node dev/external-check.mjs",
-    "check:layout": "node dev/layout-check.mjs"
+    "check:layout": "node dev/layout-check.mjs",
+    "check:derivation": "node dev/derivation-check.mjs"
   },
   "dependencies": {
     "@xyflow/react": "^13.0.2",

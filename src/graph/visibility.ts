@@ -40,6 +40,7 @@ export function computeMainlineIds(graph: GraphData): Set<string> {
 export function computeNeededIds(
   graph: GraphData,
   mastery: Record<string, MasteryState>,
+  derived: Record<string, boolean> = {},
 ): Set<string> {
   const incoming = buildIncomingMap(graph)
   const needed = new Set<string>()
@@ -57,7 +58,9 @@ export function computeNeededIds(
         if (needed.has(prereqId)) continue
         if (mastery[prereqId] === 'skip') continue
         needed.add(prereqId)
-        if (mastery[prereqId] !== 'known') next.push(prereqId)
+        if (mastery[prereqId] !== 'known' || derived[prereqId] === true) {
+          next.push(prereqId)
+        }
       }
     }
     queue = next
@@ -92,7 +95,9 @@ export function computeNeededIds(
         if (needed.has(prereqId)) continue
         if (mastery[prereqId] === 'skip') continue
         needed.add(prereqId)
-        if (mastery[prereqId] !== 'known') next.push(prereqId)
+        if (mastery[prereqId] !== 'known' || derived[prereqId] === true) {
+          next.push(prereqId)
+        }
       }
     }
     contextQueue.splice(0, contextQueue.length, ...next)

@@ -50,6 +50,8 @@ export interface GraphNode {
   status: DecompositionStatus
   confidence: number
   mastery: 'unknown' | 'known' | 'learning' | 'skip'
+  /** 由推导链自动完成；为 true 时 mastery 必为 known */
+  derived?: boolean
   effortMin?: number
   childrenLoaded: boolean
   stopReason?: string

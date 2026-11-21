@@ -1,5 +1,6 @@
 import type { GraphData, GraphNode, Lens } from '../types/graph'
 import type { MasteryState } from '../graph/visibility'
+import { getFinalChain } from '../graph/derivation.ts'
 // dev/export-check.mjs 由 Node 直接运行，需显式 .ts 扩展名
 import { confidenceLine } from './confidence.ts'
 
@@ -33,6 +34,9 @@ export function planFilename(target: string, date = today()): string {
 export function buildLearningPlanMarkdown(
   graph: GraphData,
   mastery: Record<string, MasteryState>,
+  derivation: Record<string, boolean> = {},
+  edgeChecks: Record<string, boolean> = {},
+  contradictionAcks: Record<string, boolean> = {},
 ): string {
   const byId = new Map(graph.nodes.map((n) => [n.id, n]))
   const stateOf = (n: GraphNode): MasteryState => mastery[n.id] ?? n.mastery
@@ -107,6 +111,49 @@ export function buildLearningPlanMarkdown(
       }
     }
   })
+  lines.push('')
+  const chain = getFinalChain(graph, derivation)
+  lines.push('## 推导链')
+  if (chain.edges.length === 0) {
+    lines.push('- （暂无推导）')
+  } else {
+    for (const edge of chain.edges) {
+      const from = byId.get(edge.from)
+      const to = byId.get(edge.to)
+      if (!from || !to) continue
+      const box = edgeChecks[edge.id] === true ? '[x]' : '[ ]'
+      const source = from.external ? '外部知识' : '原文'
+      lines.push(
+        `- ${box} ${from.title} → ${to.title}：${edge.warrant}（${source}）`,
+      )
+    }
+  }
+  lines.push('')
+  lines.push('## 争议与反驳')
+  const contradictions = graph.edges.filter((e) => e.type === 'contradicts')
+  if (contradictions.length === 0) {
+    lines.push('- （暂无）')
+  } else {
+    for (const edge of contradictions) {
+      const from = byId.get(edge.from)
+      const to = byId.get(edge.to)
+      if (!from || !to) continue
+      const acked = contradictionAcks[edge.id] === true
+      lines.push(
+        `- ${acked ? '[x]' : '[ ]'} ${from.title} → ${to.title}：${edge.warrant}（${acked ? '已确认' : '未确认'}）`,
+      )
+    }
+  }
+  lines.push('')
+  lines.push('## 直接懂了')
+  const directKnown = graph.nodes.filter(
+    (n) => stateOf(n) === 'known' && derivation[n.id] !== true,
+  )
+  if (directKnown.length === 0) {
+    lines.push('- （暂无）')
+  } else {
+    for (const n of directKnown) lines.push(`- ${n.title}`)
+  }
   lines.push('')
   lines.push('## 已掌握')
   for (const n of knownNodes) lines.push(`- ${n.title}`)

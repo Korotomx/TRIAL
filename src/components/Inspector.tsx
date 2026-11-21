@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type {
   DecompositionStatus,
   GraphData,
@@ -52,6 +52,9 @@ const atomicStopDefaults: Partial<Record<DecompositionStatus, string>> = {
 interface InspectorProps {
   node: GraphNode | null
   graph?: GraphData | null
+  tab: 'inspector' | 'derivation'
+  onTabChange: (tab: 'inspector' | 'derivation') => void
+  derivation?: ReactNode
   onClose: () => void
   masteryState: MasteryState
   onToggleKnown: () => void
@@ -71,6 +74,9 @@ interface InspectorProps {
 export default function Inspector({
   node,
   graph = null,
+  tab,
+  onTabChange,
+  derivation,
   onClose,
   masteryState,
   onToggleKnown,
@@ -100,10 +106,63 @@ export default function Inspector({
     return () => document.removeEventListener('pointerdown', handlePointerDown)
   }, [showConfidenceHelp])
 
-  if (!node) {
+  const closePanel = () => {
+    if (tab === 'derivation') onTabChange('inspector')
+    onClose()
+  }
+
+  const tabBar = (
+    <div className="flex items-center gap-1">
+      <div
+        role="tablist"
+        aria-label="右侧面板"
+        className="flex flex-1 gap-1 rounded-lg bg-ink-900 p-1"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'inspector'}
+          onClick={() => onTabChange('inspector')}
+          className={`h-10 flex-1 rounded-md text-xs transition-colors md:h-7 ${
+            tab === 'inspector'
+              ? 'bg-ink-700 text-mist-100'
+              : 'text-mist-500 hover:text-mist-300'
+          }`}
+        >
+          检查器
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'derivation'}
+          onClick={() => onTabChange('derivation')}
+          className={`h-10 flex-1 rounded-md text-xs transition-colors md:h-7 ${
+            tab === 'derivation'
+              ? 'bg-ink-700 text-mist-100'
+              : 'text-mist-500 hover:text-mist-300'
+          }`}
+        >
+          推导链
+        </button>
+      </div>
+      {tab === 'derivation' && (
+        <button
+          type="button"
+          onClick={closePanel}
+          aria-label="关闭推导面板"
+          className="btn btn-ghost h-10 w-10 shrink-0 px-0 text-lg leading-none hover:text-mist-100 md:hidden"
+        >
+          ×
+        </button>
+      )}
+    </div>
+  )
+
+  if (!node && tab === 'inspector') {
     return (
       <aside className="panel w-80 shrink-0 p-5 max-md:hidden">
-        <h2 className="text-sm font-semibold text-mist-100">节点检查器</h2>
+        {tabBar}
+        <h2 className="mt-3 text-sm font-semibold text-mist-100">节点检查器</h2>
         <p className="mt-3 text-sm text-mist-500">
           点击任意节点，查看它为什么在这里
         </p>
@@ -115,6 +174,28 @@ export default function Inspector({
       </aside>
     )
   }
+
+  if (tab === 'derivation') {
+    return (
+      <>
+        <div
+          className="fixed inset-0 z-40 bg-ink-950/60 md:hidden"
+          onClick={closePanel}
+          aria-hidden="true"
+        />
+        <aside className="panel flex w-80 shrink-0 flex-col overflow-y-auto p-5 max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-50 max-md:max-h-[62vh] max-md:w-auto max-md:shrink max-md:rounded-t-2xl max-md:rounded-b-none max-md:bg-ink-900 max-md:pb-[calc(1.25rem+env(safe-area-inset-bottom))] max-md:shadow-2xl">
+          <div
+            className="mx-auto mb-2 h-1 w-10 shrink-0 rounded-full bg-ink-600 md:hidden"
+            aria-hidden="true"
+          />
+          {tabBar}
+          <div className="mt-3">{derivation}</div>
+        </aside>
+      </>
+    )
+  }
+
+  if (!node) return null
 
   const isAtomic =
     node.status === 'atomic_definition' ||
@@ -143,7 +224,8 @@ export default function Inspector({
           className="mx-auto mb-2 h-1 w-10 shrink-0 rounded-full bg-ink-600 md:hidden"
           aria-hidden="true"
         />
-        <div className="flex items-start justify-between gap-2">
+        {tabBar}
+        <div className="mt-3 flex items-start justify-between gap-2">
         <div className="flex flex-wrap gap-1.5">
           <span className="badge badge-neutral">
             {typeLabels[node.type]}
