@@ -61,10 +61,20 @@ assert.equal(applied.children[0].confidence, 0.9)
 assert.equal(applied.children[0].source.verified, true)
 assert.equal(applied.children[1].confidence, 0.56)
 assert.equal(applied.children[1].source.support, 'partial')
+assert.equal(applied.children[0].source.supportReason, 'ok')
+assert.equal(applied.children[1].source.supportReason, 'weak')
 
 const unchecked = applyVerdicts(children, null)
 assert.equal(unchecked.children.length, 3)
 assert.equal(unchecked.unchecked, 3)
 assert.equal(unchecked.children[0].source.verified, false)
+assert.equal(unchecked.children[0].source.supportReason, undefined)
+
+// 6. supportReason is truncated to 300 chars.
+const long = applyVerdicts(
+  [{ id: 'a', oneLine: 'A', confidence: 0.9, source: { section: 's', quote: 'q-a' } }],
+  new Map([['a', { support: 'yes', reason: 'x'.repeat(350) }]]),
+)
+assert.equal(long.children[0].source.supportReason.length, 300)
 
 console.log('verify.ts: all checks passed')

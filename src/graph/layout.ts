@@ -13,6 +13,7 @@ export type GraphNodeFlow = Node<
     canFetchExpand?: boolean
     expanding?: boolean
     onFetchExpand?: () => void
+    onOpenEvidence?: () => void
   },
   'graphNode'
 >

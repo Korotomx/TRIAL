@@ -60,6 +60,7 @@ interface InspectorProps {
   onFetchExpand?: () => void
   onRefineLens?: (lens: Lens) => void
   selectedLens?: Lens | null
+  onOpenEvidence?: () => void
 }
 
 export default function Inspector({
@@ -76,6 +77,7 @@ export default function Inspector({
   onFetchExpand,
   onRefineLens,
   selectedLens = null,
+  onOpenEvidence,
 }: InspectorProps) {
   if (!node) {
     return (
@@ -185,6 +187,13 @@ export default function Inspector({
           <blockquote className="mt-1 select-text border-l-2 border-slate-700 pl-3 text-sm italic leading-5 text-slate-300">
             {node.source.quote}
           </blockquote>
+          <button
+            type="button"
+            onClick={onOpenEvidence}
+            className="mt-2 rounded-lg border border-slate-600 px-3 py-1 text-xs text-slate-300 hover:bg-slate-800"
+          >
+            查看证据
+          </button>
         </section>
       )}
 

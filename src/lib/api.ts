@@ -47,6 +47,7 @@ export interface ExpandChild {
     quote: string
     verified?: boolean
     support?: 'yes' | 'partial' | 'no' | 'unchecked'
+    supportReason?: string
   }
   confidence: number
 }

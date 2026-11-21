@@ -26,8 +26,14 @@ import {
   type TargetCandidate,
 } from '../lib/api'
 import { defaultPaperText } from '../lib/paperText'
+import {
+  buildLearningPlanMarkdown,
+  downloadMarkdown,
+  planFilename,
+} from '../lib/exportMarkdown'
 import GraphNodeCard from './GraphNode'
 import Inspector from './Inspector'
+import EvidenceDrawer from './EvidenceDrawer'
 import DetailBar from './DetailBar'
 import TargetPicker from './TargetPicker'
 
@@ -72,6 +78,7 @@ export default function Canvas() {
   const [allNodes, setAllNodes] = useState<GraphNodeFlow[]>([])
   const [allEdges, setAllEdges] = useState<Edge[]>([])
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
+  const [evidenceNodeId, setEvidenceNodeId] = useState<string | null>(null)
   const [detailLevel, setDetailLevel] = useState<DetailLevel>('standard')
   const [manuallyExpanded, setManuallyExpanded] = useState<Set<string>>(
     new Set(),
@@ -126,6 +133,12 @@ export default function Canvas() {
       setSelectedNodeId(null)
     }
   }, [visibleIds, selectedNodeId])
+
+  useEffect(() => {
+    if (evidenceNodeId && !visibleIds.has(evidenceNodeId)) {
+      setEvidenceNodeId(null)
+    }
+  }, [visibleIds, evidenceNodeId])
 
   useEffect(() => {
     if (!toast) return
@@ -228,6 +241,7 @@ export default function Canvas() {
             quote: child.source.quote,
             verified: child.source.verified,
             support: child.source.support,
+            supportReason: child.source.supportReason,
           },
           status: 'structured',
           confidence: child.confidence,
@@ -381,6 +395,7 @@ export default function Canvas() {
         canFetchExpand: canFetchExpandFor(n.data.node),
         expanding: expandingId === n.id,
         onFetchExpand: () => void handleExpandNode(n.id),
+        onOpenEvidence: () => setEvidenceNodeId(n.id),
       },
     }))
   const displayEdges = allEdges.filter(
@@ -422,6 +437,14 @@ export default function Canvas() {
 
   const knownCount = Object.values(mastery).filter((m) => m === 'known').length
   const skipCount = Object.values(mastery).filter((m) => m === 'skip').length
+
+  const handleExport = () => {
+    if (!graph) return
+    downloadMarkdown(
+      planFilename(graph.target),
+      buildLearningPlanMarkdown(graph, mastery),
+    )
+  }
 
   return (
     <div className="flex h-full flex-col gap-3">
@@ -476,6 +499,10 @@ export default function Canvas() {
               {toast.message}
             </div>
           )}
+          <EvidenceDrawer
+            node={graph.nodes.find((n) => n.id === evidenceNodeId) ?? null}
+            onClose={() => setEvidenceNodeId(null)}
+          />
         </div>
         <Inspector
           node={selectedNode}
@@ -499,6 +526,9 @@ export default function Canvas() {
             selectedNode && handleRefineLens(selectedNode.id, lens)
           }
           selectedLens={selectedNode ? refineLens[selectedNode.id] ?? null : null}
+          onOpenEvidence={() =>
+            selectedNode && setEvidenceNodeId(selectedNode.id)
+          }
         />
       </div>
       <DetailBar
@@ -512,6 +542,8 @@ export default function Canvas() {
         canUndo={history.length > 0}
         onUndo={handleUndo}
         onReset={handleReset}
+        canExport={graph !== null}
+        onExport={handleExport}
       />
     </div>
   )

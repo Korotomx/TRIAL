@@ -22,6 +22,7 @@ export interface SourceSpan {
   /** Expand 返回：quote 已通过 paperText 子串 + 语义核验 */
   verified?: boolean
   support?: 'yes' | 'partial' | 'no' | 'unchecked'
+  supportReason?: string
 }
 
 export interface GraphNode {

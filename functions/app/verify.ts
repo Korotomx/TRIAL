@@ -103,7 +103,12 @@ export function applyVerdicts<T extends QuotableChild>(
     kept.push({
       ...child,
       confidence,
-      source: { ...child.source, verified: support === 'yes' || support === 'partial', support },
+      source: {
+        ...child.source,
+        verified: support === 'yes' || support === 'partial',
+        support,
+        ...(verdict ? { supportReason: verdict.reason.slice(0, 300) } : {}),
+      },
     })
   }
 

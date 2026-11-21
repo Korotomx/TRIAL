@@ -1,6 +1,7 @@
 import { Handle, Position, type NodeProps } from '@xyflow/react'
 import type { GraphNodeFlow } from '../graph/layout'
 import type { DecompositionStatus, NodeType } from '../types/graph'
+import { supportInfo } from './EvidenceDrawer'
 
 const typeBarColors: Partial<Record<NodeType, string>> = {
   goal: '#a855f7',
@@ -51,6 +52,7 @@ export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlo
     canFetchExpand = false,
     expanding = false,
     onFetchExpand,
+    onOpenEvidence,
   } = data
   const barColor = typeBarColors[node.type] ?? '#64748b'
   const isKnown = masteryState === 'known'
@@ -70,6 +72,20 @@ export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlo
         <span className="absolute -right-1.5 -top-1.5 z-10 flex h-4 w-4 items-center justify-center rounded-full bg-green-500 text-[10px] leading-none text-white">
           ✓
         </span>
+      )}
+      {node.source && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation()
+            onOpenEvidence?.()
+          }}
+          className={`absolute -top-2 left-4 z-10 whitespace-nowrap rounded-full border px-1.5 text-[9px] leading-4 hover:brightness-125 ${
+            supportInfo(node.source.support).cls
+          }`}
+        >
+          证据
+        </button>
       )}
       {node.status !== 'structured' && (
         <span

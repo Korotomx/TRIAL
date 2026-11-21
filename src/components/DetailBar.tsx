@@ -11,6 +11,8 @@ interface DetailBarProps {
   canUndo: boolean
   onUndo: () => void
   onReset: () => void
+  canExport: boolean
+  onExport: () => void
 }
 
 const levels: { value: DetailLevel; label: string }[] = [
@@ -30,6 +32,8 @@ export default function DetailBar({
   canUndo,
   onUndo,
   onReset,
+  canExport,
+  onExport,
 }: DetailBarProps) {
   return (
     <div className="flex items-center gap-4 rounded-xl border border-slate-800 bg-slate-900/60 px-4 py-2">
@@ -72,6 +76,14 @@ export default function DetailBar({
         className="rounded-lg border border-slate-700 px-3 py-1 text-sm text-slate-300 hover:bg-slate-800"
       >
         重置
+      </button>
+      <button
+        type="button"
+        onClick={onExport}
+        disabled={!canExport}
+        className="rounded-lg border border-slate-700 px-3 py-1 text-sm text-slate-300 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
+      >
+        导出 Markdown
       </button>
       <span className="ml-auto text-xs text-slate-500">
         已掌握 {knownCount} · 已跳过 {skipCount} · 可见 {visibleCount}
