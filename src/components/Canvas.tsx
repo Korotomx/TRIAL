@@ -449,28 +449,28 @@ export default function Canvas() {
   return (
     <div className="flex h-full flex-col gap-3">
       {expandingId && (
-        <div className="rounded-lg border border-slate-700 bg-slate-900/60 px-4 py-2 text-sm text-slate-300">
+        <div className="rounded-lg border border-ink-700 bg-ink-900/60 px-4 py-2 text-sm text-mist-300">
           正在展开前置…
         </div>
       )}
       {expandError && (
-        <div className="flex items-center justify-between gap-3 rounded-lg border border-red-900 bg-red-950/40 px-4 py-2 text-sm text-red-300">
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-danger-400/40 bg-danger-400/10 px-4 py-2 text-sm text-danger-400">
           <span>展开失败：{expandError.message}</span>
           <button
             type="button"
             onClick={() => handleRetryExpand(expandError.nodeId)}
             disabled={expandingId !== null}
-            className="shrink-0 rounded border border-red-800 px-3 py-1 text-xs text-red-200 hover:bg-red-900/40 disabled:cursor-not-allowed disabled:opacity-50"
+            className="btn btn-sm btn-danger shrink-0"
           >
             重试
           </button>
         </div>
       )}
       <div className="flex min-h-0 flex-1 gap-4">
-        <div className="dark relative min-w-0 flex-1 overflow-hidden rounded-xl border border-slate-800 bg-slate-950">
+        <div className="dark relative min-w-0 flex-1 overflow-hidden rounded-xl border border-ink-800 bg-ink-950">
           {allNodes.length === 0 ? (
             <div className="flex h-full items-center justify-center">
-              <p className="text-sm text-slate-500">布局计算中…</p>
+              <p className="text-sm text-mist-500">布局计算中…</p>
             </div>
           ) : (
             <ReactFlow
@@ -486,7 +486,7 @@ export default function Canvas() {
               onPaneClick={() => setSelectedNodeId(null)}
               minZoom={0.2}
             >
-              <Background />
+              <Background gap={24} color="#1F2A3D" />
               <Controls />
               <MiniMap pannable zoomable />
             </ReactFlow>
@@ -494,7 +494,7 @@ export default function Canvas() {
           {toast && (
             <div
               key={toast.key}
-              className="fade-in pointer-events-none absolute bottom-3 left-3 z-20 rounded-lg border border-slate-700 bg-slate-900/90 px-3 py-1.5 text-xs text-slate-200"
+              className="fade-in pointer-events-none absolute bottom-3 left-3 z-20 rounded-lg border border-ink-700 bg-ink-900/90 px-3 py-1.5 text-xs text-mist-100"
             >
               {toast.message}
             </div>

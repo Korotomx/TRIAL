@@ -4,7 +4,7 @@ import type { DecompositionStatus, NodeType } from '../types/graph'
 import { supportInfo } from './EvidenceDrawer'
 
 const typeBarColors: Partial<Record<NodeType, string>> = {
-  goal: '#a855f7',
+  goal: '#8b5cf6',
   concept: '#3b82f6',
   claim: '#f97316',
   evidence: '#22c55e',
@@ -21,26 +21,26 @@ const statusBadgeLabels: Partial<Record<DecompositionStatus, string>> = {
 }
 
 const statusBadgeClasses: Partial<Record<DecompositionStatus, string>> = {
-  atomic_definition: 'border-slate-600 bg-slate-800 text-slate-300',
-  atomic_fact: 'border-slate-600 bg-slate-800 text-slate-300',
-  atomic_skill: 'border-slate-600 bg-slate-800 text-slate-300',
-  ill_structured: 'border-amber-700 bg-amber-950 text-amber-300',
-  contested: 'border-red-700 bg-red-950 text-red-300',
-  insufficient_source: 'border-dashed border-slate-500 bg-slate-900 text-slate-400',
-  unknown: 'border-gray-600 bg-gray-800 text-gray-400',
+  atomic_definition: 'badge-neutral',
+  atomic_fact: 'badge-neutral',
+  atomic_skill: 'badge-neutral',
+  ill_structured: 'badge-warning',
+  contested: 'badge-danger',
+  insufficient_source: 'badge-neutral border border-dashed border-ink-600',
+  unknown: 'badge-neutral',
 }
 
 function cardBorderClass(status: DecompositionStatus): string {
-  if (status === 'insufficient_source') return 'border-dashed border-slate-500'
-  if (status === 'contested') return 'border-red-700'
-  if (status === 'unknown') return 'border-gray-600'
-  return 'border-slate-700'
+  if (status === 'insufficient_source') return 'border-dashed border-ink-600'
+  if (status === 'contested') return 'border-danger-400/70'
+  if (status === 'unknown') return 'border-ink-600'
+  return 'border-ink-700'
 }
 
 function confidenceDotClass(confidence: number): string {
-  if (confidence >= 0.7) return 'bg-green-500'
-  if (confidence >= 0.4) return 'bg-yellow-500'
-  return 'bg-gray-500'
+  if (confidence >= 0.7) return 'bg-success-400'
+  if (confidence >= 0.4) return 'bg-warning-400'
+  return 'bg-mist-600'
 }
 
 export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlow>) {
@@ -54,7 +54,7 @@ export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlo
     onFetchExpand,
     onOpenEvidence,
   } = data
-  const barColor = typeBarColors[node.type] ?? '#64748b'
+  const barColor = typeBarColors[node.type] ?? '#7c8ba1'
   const isKnown = masteryState === 'known'
   const showExpand =
     hiddenPrereqCount > 0 && node.status === 'structured' && !isKnown
@@ -63,13 +63,13 @@ export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlo
   return (
     <div
       className={`fade-in relative flex h-24 w-[220px] flex-col rounded-lg border ${cardBorderClass(node.status)} ${
-        node.status === 'unknown' ? 'bg-gray-900' : 'bg-slate-900'
-      } shadow-lg ${selected ? 'ring-2 ring-sky-400' : ''} ${
+        node.status === 'unknown' ? 'bg-ink-900' : 'bg-ink-850'
+      } shadow-lg ${selected ? 'ring-2 ring-accent-400' : ''} ${
         isKnown ? 'opacity-60' : ''
       }`}
     >
       {isKnown && (
-        <span className="absolute -right-1.5 -top-1.5 z-10 flex h-4 w-4 items-center justify-center rounded-full bg-green-500 text-[10px] leading-none text-white">
+        <span className="absolute -right-1.5 -top-1.5 z-10 flex h-4 w-4 items-center justify-center rounded-full bg-success-400 text-[10px] leading-none text-white">
           ✓
         </span>
       )}
@@ -80,7 +80,7 @@ export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlo
             e.stopPropagation()
             onOpenEvidence?.()
           }}
-          className={`absolute -top-2 left-4 z-10 whitespace-nowrap rounded-full border px-1.5 text-[9px] leading-4 hover:brightness-125 ${
+          className={`badge absolute -top-2 left-4 z-10 whitespace-nowrap rounded-full px-1.5 text-[9px] leading-4 hover:brightness-125 ${
             supportInfo(node.source.support).cls
           }`}
         >
@@ -89,29 +89,29 @@ export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlo
       )}
       {node.status !== 'structured' && (
         <span
-          className={`absolute -top-2 right-4 z-10 whitespace-nowrap rounded-full border px-1.5 text-[9px] leading-4 ${
-            statusBadgeClasses[node.status] ?? 'border-slate-600 bg-slate-800 text-slate-300'
+          className={`badge absolute -top-2 right-4 z-10 whitespace-nowrap rounded-full px-1.5 text-[9px] leading-4 ${
+            statusBadgeClasses[node.status] ?? 'badge-neutral'
           }`}
         >
           {statusBadgeLabels[node.status] ?? node.status}
         </span>
       )}
       {node.status === 'unknown' && (
-        <span className="pointer-events-none absolute right-2 top-6 text-2xl font-bold leading-none text-gray-700">
+        <span className="pointer-events-none absolute right-2 top-6 text-2xl font-bold leading-none text-ink-700">
           ?
         </span>
       )}
       <Handle type="target" position={Position.Bottom} />
       <div className="h-1 shrink-0 rounded-t-lg" style={{ backgroundColor: barColor }} />
       <div className="flex min-h-0 flex-1 flex-col px-3 py-1.5">
-        <p className="line-clamp-2 text-sm font-medium leading-5 text-slate-100">
+        <p className="line-clamp-2 text-sm font-medium leading-5 text-mist-100">
           {node.title}
         </p>
-        <p className="line-clamp-2 text-xs leading-4 text-slate-400">
+        <p className="line-clamp-2 text-xs leading-4 text-mist-500">
           {node.oneLine}
         </p>
         <div className="mt-auto flex items-center justify-between">
-          <span className="text-[10px] text-slate-500">
+          <span className="text-[10px] text-mist-500">
             {node.source?.section ?? ''}
           </span>
           <span
@@ -122,7 +122,7 @@ export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlo
       </div>
       <Handle type="source" position={Position.Top} />
       {(showExpand || showFetch) && (
-        <div className="absolute -bottom-3 left-1/2 z-10 flex -translate-x-1/2 gap-1.5">
+        <div className="absolute -bottom-3 left-1/2 z-10 flex gap-1.5 [transform:translateX(-50%)]">
           {showExpand && (
             <button
               type="button"
@@ -130,7 +130,7 @@ export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlo
                 e.stopPropagation()
                 onExpand?.()
               }}
-              className="whitespace-nowrap rounded-full border border-slate-600 bg-slate-800 px-2 py-0.5 text-[10px] leading-4 text-slate-300 hover:bg-slate-700"
+              className="btn h-auto whitespace-nowrap rounded-full border-ink-600 bg-ink-800 px-2 py-0.5 text-[10px] leading-4 text-mist-300 hover:bg-ink-700"
             >
               ＋{hiddenPrereqCount} 前置
             </button>
@@ -143,7 +143,7 @@ export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlo
                 e.stopPropagation()
                 onFetchExpand?.()
               }}
-              className="whitespace-nowrap rounded-full border border-sky-700 bg-slate-800 px-2 py-0.5 text-[10px] leading-4 text-sky-300 hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-60"
+              className="btn h-auto whitespace-nowrap rounded-full border-accent-600 bg-ink-800 px-2 py-0.5 text-[10px] leading-4 text-accent-400 hover:bg-ink-700"
             >
               {expanding ? '展开中…' : '＋ 展开前置'}
             </button>

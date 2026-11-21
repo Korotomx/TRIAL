@@ -36,29 +36,29 @@ export default function DetailBar({
   onExport,
 }: DetailBarProps) {
   return (
-    <div className="flex items-center gap-4 rounded-xl border border-slate-800 bg-slate-900/60 px-4 py-2">
-      <div className="flex overflow-hidden rounded-lg border border-slate-700">
+    <div className="panel flex items-center gap-4 px-4 py-2">
+      <div className="flex overflow-hidden rounded-lg border border-ink-700">
         {levels.map(({ value, label }) => (
           <button
             key={value}
             type="button"
             onClick={() => onDetailLevelChange(value)}
-            className={`px-3 py-1 text-sm ${
+            className={`btn btn-sm rounded-none ${
               detailLevel === value
-                ? 'bg-sky-600 text-white'
-                : 'text-slate-400 hover:bg-slate-800'
+                ? 'btn-primary'
+                : 'btn-ghost text-mist-500'
             }`}
           >
             {label}
           </button>
         ))}
       </div>
-      <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-300">
+      <label className="flex cursor-pointer items-center gap-2 text-sm text-mist-300">
         <input
           type="checkbox"
           checked={onlyMainline}
           onChange={(e) => onOnlyMainlineChange(e.target.checked)}
-          className="h-4 w-4 accent-sky-500"
+          className="h-4 w-4 accent-accent-500"
         />
         只看主线
       </label>
@@ -66,14 +66,14 @@ export default function DetailBar({
         type="button"
         onClick={onUndo}
         disabled={!canUndo}
-        className="rounded-lg border border-slate-700 px-3 py-1 text-sm text-slate-300 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
+        className="btn btn-sm btn-secondary"
       >
         撤销
       </button>
       <button
         type="button"
         onClick={onReset}
-        className="rounded-lg border border-slate-700 px-3 py-1 text-sm text-slate-300 hover:bg-slate-800"
+        className="btn btn-sm btn-secondary"
       >
         重置
       </button>
@@ -81,11 +81,11 @@ export default function DetailBar({
         type="button"
         onClick={onExport}
         disabled={!canExport}
-        className="rounded-lg border border-slate-700 px-3 py-1 text-sm text-slate-300 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
+        className="btn btn-sm btn-secondary"
       >
         导出 Markdown
       </button>
-      <span className="ml-auto text-xs text-slate-500">
+      <span className="ml-auto text-xs text-mist-500">
         已掌握 {knownCount} · 已跳过 {skipCount} · 可见 {visibleCount}
       </span>
     </div>
