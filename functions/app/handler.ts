@@ -366,10 +366,14 @@ function buildTargetsSystemPrompt(): string {
     '规则：',
     '1. 按优先级排序：主结论/核心主张 → 关键方法/核心概念 → 某章节的具体主张；不足 3 个就返回实际数量，但至少 1 个。',
     `2. type 只能是 ${TARGET_TYPES.join(' | ')}。`,
-    '3. title 用中文一句话、保留关键英文术语，不超过 200 字；reason 用中文说明推荐理由，不超过 300 字；confidence 为 0 到 1 的小数。',
-    '4. 候选之间不要重复同一主张。',
-    '5. recommended 是主结论候选在 candidates 中的下标（从 0 开始）。',
-    '6. 只能依据 paperText 抽取，不要编造论文没有的主张。',
+    '3. type=conclusion 的 title 必须是可被验证或反驳的主张，推荐句式：「A 可以/能够替代 B」「A 在 R 上优于 B」「去掉 B 后仍能做到 R」；不要把「X 是一种……架构/方法」这类定义句作为 conclusion。',
+    '4. 若摘要同时出现「架构是什么」和「它替代了什么/带来了什么能力」，优先后者。',
+    '   反例：Transformer 是一种仅基于注意力机制、摒弃循环和卷积的网络架构',
+    '   正例：self-attention 可以替代 recurrence 完成序列转换',
+    '5. title 用中文一句话、保留关键英文术语，不超过 200 字；reason 用中文说明推荐理由，不超过 300 字；confidence 为 0 到 1 的小数。',
+    '6. 候选之间不要重复同一主张。',
+    '7. recommended 是主结论候选在 candidates 中的下标（从 0 开始）。',
+    '8. 只能依据 paperText 抽取，不要编造论文没有的主张。',
   ].join('\n')
 }
 
@@ -379,6 +383,16 @@ interface TargetCandidate {
   reason: string
   confidence: number
   lens: string
+}
+
+const CLAIM_KEYWORDS = /替代|优于|可以|能够|无需|不再/
+const DEFINITIONAL_ZH = /是一种|是一个|指的是|定义为|被定义为|^[^，。]{0,30}是[^，。]{0,10}架构/
+const DEFINITIONAL_EN = /refers to|is defined as|is an? [a-z]+ architecture/i
+
+/** Definitional titles ("X 是一种……架构") are not arguable goal claims. */
+function isDefinitionalTitle(title: string): boolean {
+  if (CLAIM_KEYWORDS.test(title)) return false
+  return DEFINITIONAL_ZH.test(title) || DEFINITIONAL_EN.test(title)
 }
 
 function validateTargetsOutput(raw: unknown): { candidates: TargetCandidate[]; recommended: number } | null {
@@ -408,10 +422,16 @@ function validateTargetsOutput(raw: unknown): { candidates: TargetCandidate[]; r
   }
   if (candidates.length === 0) return null
 
-  const recommended = typeof o.recommended === 'number' && Number.isInteger(o.recommended) &&
+  let recommended = typeof o.recommended === 'number' && Number.isInteger(o.recommended) &&
     o.recommended >= 0 && o.recommended < candidates.length
     ? o.recommended
     : 0
+  const rec = candidates[recommended]
+  if (rec.type === 'conclusion' && isDefinitionalTitle(rec.title)) {
+    const alt = candidates.findIndex((c, i) =>
+      i !== recommended && c.type === 'conclusion' && !isDefinitionalTitle(c.title))
+    if (alt >= 0) recommended = alt
+  }
   return { candidates, recommended }
 }
 

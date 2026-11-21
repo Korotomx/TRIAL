@@ -94,6 +94,25 @@ response = await post({ paperText })
 assert.equal(response.status, 400)
 assert.equal((await response.json()).error, 'invalid_json')
 
+// 5. Definitional recommended falls back to the first arguable conclusion;
+//    candidate order and types stay unchanged.
+mockPayload = {
+  candidates: [
+    candidate('Transformer 是一种仅基于注意力机制的架构', 'conclusion'),
+    candidate('self-attention 可以替代 recurrence 完成序列转换', 'conclusion'),
+  ],
+  recommended: 0,
+}
+response = await post({ paperText })
+data = await response.json()
+assert.equal(response.status, 200)
+assert.equal(data.recommended, 1)
+assert.deepEqual(data.candidates.map((c) => c.title), [
+  'Transformer 是一种仅基于注意力机制的架构',
+  'self-attention 可以替代 recurrence 完成序列转换',
+])
+assert.deepEqual(data.candidates.map((c) => c.type), ['conclusion', 'conclusion'])
+
 // Non-POST -> 405.
 response = await handler(new Request('https://example.qoder.zone/functions/v1/app/targets'))
 assert.equal(response.status, 405)
