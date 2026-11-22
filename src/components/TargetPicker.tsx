@@ -7,7 +7,6 @@ import {
   type TargetKind,
   type TargetType,
 } from '../lib/api'
-import { defaultPaperText } from '../lib/paperText'
 import { sampleGraph } from '../graph/sample'
 import { encoderSample } from '../graph/encoderSample'
 import type { GraphData, Lens } from '../types/graph'
@@ -95,7 +94,7 @@ export default function TargetPicker({
   onLoadSample,
   onResume,
 }: TargetPickerProps) {
-  const [text, setText] = useState(defaultPaperText)
+  const [text, setText] = useState('')
   const [arxivUrl, setArxivUrl] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)

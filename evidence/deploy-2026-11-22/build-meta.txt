@@ -1,0 +1,9 @@
+built_at: 2026-11-22T13:41:02+08:00
+branch: feat/backward-pixel-ui
+commit: 69ac98e8d3ae3d5fee9e371ed417f5e03cf91f7d
+commit_short: 69ac98e
+subject: R5-R6: rebrand to Backward, pixel CRT UI, interactive graph
+windows_node: v26.5.1
+windows_npm: 11.17.0
+dist_title: <title>Backward</title>
+dist_bytes: 5248083

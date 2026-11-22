@@ -1,0 +1,5 @@
+live smoke -> http://localhost:4173
+expect version: backward
+  PASS states   200      44ms  html 691 bytes, version="backward" found
+
+1/1 checks passed

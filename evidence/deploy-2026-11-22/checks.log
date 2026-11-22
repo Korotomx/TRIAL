@@ -1,0 +1,103 @@
+===== check:verify =====
+
+> prereq@0.1.0 check:verify
+> node dev/verify-check.mjs
+
+verify.ts: all checks passed
+===== check:expand =====
+
+> prereq@0.1.0 check:expand
+> node dev/integration-check.mjs
+
+handler: integration checks passed
+===== check:states =====
+
+> prereq@0.1.0 check:states
+> node dev/states-check.mjs
+
+a) atomic_definition + stopReason 原样返回 ✓
+a2) stopReason 截断到 300 字 ✓
+b) lenses 只留合法值、去重、最多 3 个 ✓
+c) questions 非空、每条截断 200、最多 3 条 ✓
+d) contested 支持/反对两支全部保留 ✓
+e) unknown 无 stopReason → undefined，不报错 ✓
+f) structured 不返回 stopReason/lenses/questions ✓
+handler: state checks passed
+===== check:export =====
+
+> prereq@0.1.0 check:export
+> node dev/export-check.mjs
+
+export: all checks passed
+===== check:examples =====
+
+> prereq@0.1.0 check:examples
+> node dev/examples-check.mjs
+
+examples: all checks passed (sample 10n/10e, encoder 11n/10e, required 8)
+===== check:targets =====
+
+> prereq@0.1.0 check:targets
+> node dev/targets-check.mjs
+
+targets: all checks passed
+===== check:external =====
+
+> prereq@0.1.0 check:external
+> node dev/external-check.mjs
+
+a) external child kept, unverified, link reachable ✓
+b) external without sourceNote dropped ✓
+c) invalid refs dropped individually, node kept ✓
+d) allowExternal=false drops all externals ✓
+e) externalDepth=2 / externalUsed=12 block new externals ✓
+f) max 3 externals per expand ✓
+g) fabricated quote still dropped by substring check ✓
+h) atomic parent accepts external explanation ✓
+i) link checks: 200 reachable, 404 unreachable, timeout unreachable ✓
+r4.6 a) insufficient_source forced to structured + externalOnly ✓
+r4.6 b) atomic_fact forced explanation keeps atomic status ✓
+r4.6 c) allowExternal=false skips forced external ✓
+r4.6 d) ill_structured skips forced external ✓
+r4.6 e) empty forced result keeps first insufficient_source ✓
+forced_external_http_status 500
+r4.6 f) forced call failure keeps first result ✓
+r4.7 a) atomic_skill forced example + exemplifies edge + 2000-char context ✓
+r4.7a) numeric external example auto-marked illustrative ✓
+r4.7 b) empty forced result signals externalFallback=empty ✓
+r4.7 c) unknown forced to structured + externalOnly ✓
+r4.7 d) allowExternal=false and ill_structured skip forced external ✓
+external: all checks passed
+===== check:layout =====
+
+> prereq@0.1.0 check:layout
+> node dev/layout-check.mjs
+
+layout-check: 20 nodes, 24 edges, zero bbox overlap, all routes keep 8px node clearance
+===== check:derivation =====
+
+> prereq@0.1.0 check:derivation
+> node dev/derivation-check.mjs
+
+derivation: eligibility/complete/topology/recompute/export checks passed
+===== check:filetext =====
+
+> prereq@0.1.0 check:filetext
+> node dev/file-text-check.mjs
+
+fileText: all checks passed
+===== check:figures =====
+
+> prereq@0.1.0 check:figures
+> node dev/figures-check.mjs
+
+figures: arxiv html parsed, logo filtered ✓
+figures: ar5iv fallback ✓
+figures: non-arxiv input rejected ✓
+figures: missing input rejected ✓
+===== check:micro =====
+
+> prereq@0.1.0 check:micro
+> node dev/micro-check.mjs
+
+micro: figure/svg validation and type gating ✓
