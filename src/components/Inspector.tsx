@@ -379,6 +379,7 @@ export default function Inspector({
           {node.illustrative && (
             <p className="mt-2 rounded border border-warning-400/40 bg-warning-400/10 px-2 py-1 text-xs leading-5 text-warning-400">
               Illustrative example or numbers, not source data. For intuition only.
+              <span className="mt-1 block">示意例子/数值，非原文数据，仅辅助理解。</span>
             </p>
           )}
           {node.externalSources && node.externalSources.length > 0 && (

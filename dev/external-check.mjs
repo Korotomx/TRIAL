@@ -501,6 +501,48 @@ const secondEdge = {
   console.log('r4.7a) numeric external example auto-marked illustrative ✓')
 }
 
+// r4.7a) external 显式 illustrative=true（无数字）→ 保留
+{
+  const data = await expand({
+    status: 'structured',
+    children: [externalChild({
+      title: '指数遗忘的直观解释',
+      oneLine: '旧状态按比例保留，再叠加新输入',
+      whyNeeded: '用类比理解状态如何随新输入更新',
+      sourceNote: '序列模型：指数遗忘',
+      illustrative: true,
+    })],
+    edges: [requiresEdge],
+  })
+  assert.equal(data.children.length, 1)
+  assert.equal(data.children[0].illustrative, true)
+  assert.equal(data.children[0].external, true)
+  console.log('r4.7a) explicit illustrative=true preserved ✓')
+}
+
+// r4.7a) 非 external 带数字 → 不受 illustrative 兜底影响
+{
+  const data = await expand({
+    status: 'structured',
+    children: [{
+      title: '编码器有 6 层',
+      type: 'concept',
+      oneLine: '每层包含两个子层，共 6 层相同结构',
+      whyNeeded: '层数决定堆叠深度与参数规模',
+      source: {
+        section: '3',
+        quote: 'The encoder is composed of a stack of N = 6 identical layers.',
+      },
+      confidence: 0.9,
+    }],
+    edges: [{ from: 'child-1', to: 'node-x', type: 'requires', warrant: '层数是必要前提', confidence: 0.9, required: true }],
+  })
+  assert.equal(data.children.length, 1)
+  assert.equal(data.children[0].external, false)
+  assert.equal(data.children[0].illustrative, undefined)
+  console.log('r4.7a) numeric non-external child unaffected ✓')
+}
+
 // r4.7 b) forced 返回空 → externalFallback=empty，保留首次结果
 {
   const data = await expand(emptyInsufficient, {

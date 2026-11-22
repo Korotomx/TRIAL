@@ -100,7 +100,7 @@ export function buildLearningPlanMarkdown(
     }
     if (n.external) {
       lines.push(
-        `   - External knowledge (not in source${n.illustrative ? ' · illustrative' : ''}): ${n.sourceNote ?? ''}`,
+        `   - External knowledge (not in source${n.illustrative ? ' · illustrative' : ''})${n.illustrative ? '（外部知识·示意，非原文数据，仅辅助理解）' : ''}: ${n.sourceNote ?? ''}`,
       )
       for (const ref of n.externalSources ?? []) {
         lines.push(

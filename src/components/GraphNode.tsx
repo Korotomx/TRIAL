@@ -119,15 +119,21 @@ export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlo
         </button>
       )}
       {node.external && (
-        <span
-          className={`badge absolute -top-2 left-4 z-10 whitespace-nowrap rounded-full px-1.5 text-[9px] leading-4 ${
-            node.illustrative
-              ? 'bg-warning-400/15 text-warning-400'
-              : 'bg-info-400/15 text-info-400'
-          }`}
-          title={node.illustrative ? 'Illustrative example or numbers, not from the source' : 'External knowledge, not from the source'}
-        >
-          {node.illustrative ? 'External · illustrative' : 'External'}
+        <span className="absolute -top-2 left-4 z-10 flex items-center gap-1">
+          <span
+            className="badge whitespace-nowrap rounded-full bg-info-400/15 px-1.5 text-[9px] leading-4 text-info-400"
+            title="External knowledge, not from the source"
+          >
+            External
+          </span>
+          {node.illustrative && (
+            <span
+              className="badge whitespace-nowrap rounded-full bg-warning-400/15 px-1.5 text-[9px] leading-4 text-warning-400"
+              title="Illustrative example or numbers, not from the source"
+            >
+              示意
+            </span>
+          )}
         </span>
       )}
       {node.status !== 'structured' && (
