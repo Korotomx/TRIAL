@@ -9,3 +9,8 @@ dist
 
 # Local submission draft (contains team/account info)
 SUBMISSION_POST.md
+
+# Never commit local secrets
+.env
+.env.*
+!.env.example

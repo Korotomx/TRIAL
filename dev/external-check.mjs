@@ -186,6 +186,9 @@ const requiresEdge = {
       externalSources: [
         validRef,
         { ...validRef, url: 'http://localhost:8080/notes' },
+        { ...validRef, url: 'http://169.254.169.254/latest/meta-data/' },
+        { ...validRef, url: 'http://100.64.0.1/internal' },
+        { ...validRef, url: 'http://[::ffff:127.0.0.1]/' },
         { ...validRef, kind: 'wiki' },
         { ...validRef, trust: 'certain' },
       ],
@@ -197,7 +200,7 @@ const requiresEdge = {
   assert.equal(data.children[0].externalSources[0].url, validRef.url)
   assert.equal(data.verification.external, 1)
   assert.equal(data.verification.externalRefs, 1)
-  assert.equal(data.verification.externalDropped, 3)
+  assert.equal(data.verification.externalDropped, 6)
   console.log('c) invalid refs dropped individually, node kept ✓')
 }
 

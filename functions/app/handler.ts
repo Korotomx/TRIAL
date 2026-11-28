@@ -405,6 +405,29 @@ function validateChild(raw: unknown, input: ExpandInput): RawChild | null {
   }
 }
 
+function isPrivateHost(rawHost: string): boolean {
+  let host = rawHost.toLowerCase().replace(/^\[|\]$/g, '')
+  // IPv4-mapped IPv6, e.g. [::ffff:169.254.169.254] (also normalizes to [::ffff:a9fe:a9fe]).
+  const mapped = host.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/)
+  if (mapped) host = mapped[1]
+  if (host.startsWith('::ffff:')) return true
+  if (host === 'localhost' || host.endsWith('.localhost')) return true
+  if (host.endsWith('.local') || host.endsWith('.internal')) return true
+  if (host === '::' || host === '::1' || host === '0.0.0.0') return true
+  if (/^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host)) return true
+  if (/^172\.(1[6-9]|2\d|3[01])\./.test(host)) return true
+  // Link-local (cloud metadata), CGNAT, benchmark, documentation, multicast/reserved.
+  if (/^169\.254\./.test(host)) return true
+  if (/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host)) return true
+  if (/^198\.(18|19)\./.test(host)) return true
+  if (/^192\.0\.0\./.test(host)) return true
+  if (/^198\.51\.100\./.test(host)) return true
+  if (/^203\.0\.113\./.test(host)) return true
+  if (/^(22[4-9]|23\d|24\d|25[0-5])\./.test(host)) return true
+  if (/^(fc|fd|fe80)/.test(host)) return true
+  return false
+}
+
 function isPublicHttpUrl(raw: unknown): raw is string {
   if (typeof raw !== 'string' || raw.length === 0 || raw.length > 500) return false
   let url: URL
@@ -414,13 +437,7 @@ function isPublicHttpUrl(raw: unknown): raw is string {
     return false
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return false
-  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '')
-  if (host === 'localhost' || host.endsWith('.localhost')) return false
-  if (host === '::1' || host === '0.0.0.0') return false
-  if (/^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host)) return false
-  if (/^172\.(1[6-9]|2\d|3[01])\./.test(host)) return false
-  if (/^(fc|fd|fe80)/.test(host)) return false
-  return true
+  return !isPrivateHost(url.hostname)
 }
 
 function validateExternalRef(raw: unknown): ExternalSourceInput | null {
@@ -1085,7 +1102,8 @@ async function checkLink(url: string): Promise<LinkCheckResult> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), LINK_TIMEOUT_MS)
   const checkedAt = new Date().toISOString()
-  const init = { redirect: 'follow' as const, signal: controller.signal }
+  // Never follow redirects: a public URL could redirect to link-local metadata.
+  const init = { redirect: 'manual' as const, signal: controller.signal }
   try {
     let head: Response | null = null
     try {
