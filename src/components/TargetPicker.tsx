@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   apiErrorMessage,
   extractTargets,
@@ -18,10 +18,18 @@ import {
   type SnapshotMeta,
 } from '../lib/persistence'
 import ExpandableText from './ExpandableText'
-import SwarmCursors from './SwarmCursors'
+import MiniGraphPreview from './MiniGraphPreview'
+import CapabilityChips from './CapabilityChips'
+import BuildScaffold from './BuildScaffold'
+import { useSwarmScrollReveal } from '../hooks/useSwarmScrollReveal'
+import { swarm } from '../lib/swarm'
+import { planFromContainer } from '../lib/swarmPlan'
+import { SWARM_TIMING } from '../lib/swarmTiming'
 import { extractTextFromFile } from '../lib/pdfExtract'
 
-const MAX_PAPER_CHARS = 120_000
+import { MAX_MATERIAL_CHARS } from '../lib/fileText'
+
+const MAX_PAPER_CHARS = MAX_MATERIAL_CHARS
 
 const typeLabels: Record<TargetType, string> = {
   conclusion: 'Conclusion',
@@ -106,6 +114,11 @@ export default function TargetPicker({
     latestSnapshot(),
   )
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const scrollRootRef = useRef<HTMLDivElement | null>(null)
+  const resultsScaffoldRef = useRef<HTMLDivElement | null>(null)
+  const requestIdRef = useRef(0)
+  const [building, setBuilding] = useState(false)
+  const [buildingSwarm, setBuildingSwarm] = useState(false)
   const [fileBusy, setFileBusy] = useState(false)
   const [fileDragging, setFileDragging] = useState(false)
   const [fileError, setFileError] = useState<string | null>(null)
@@ -168,19 +181,89 @@ export default function TargetPicker({
   }
 
   const handleExtract = async () => {
+    if (loading) return
+    const requestId = requestIdRef.current + 1
+    requestIdRef.current = requestId
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const useSwarm = swarm.isEnabled()
+    const animate = !reduced && useSwarm
     setLoading(true)
+    setBuilding(animate)
+    setBuildingSwarm(useSwarm)
     setError(null)
     setResult(null)
     setSelected(null)
+
+    let buildPromise: Promise<void> = Promise.resolve()
+    if (animate) {
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      )
+      const scaffold = resultsScaffoldRef.current
+      if (scaffold) {
+        scaffold.scrollIntoView({ block: 'center' })
+        buildPromise = useSwarm
+          ? swarm.build(
+              planFromContainer(scaffold, {
+                id: 'results',
+                label: 'Drawing candidate cards',
+                minDurationMs: SWARM_TIMING.RESULTS_REVEAL_MS,
+              }),
+            )
+          : new Promise<void>((resolve) => {
+              window.setTimeout(resolve, 1900)
+            })
+      }
+    }
+
     try {
       const res = await extractTargets(text)
+      await buildPromise
+      if (requestIdRef.current !== requestId) return
       setResult(res)
     } catch (err) {
-      setError(apiErrorMessage(err))
+      await buildPromise
+      if (requestIdRef.current === requestId) setError(apiErrorMessage(err))
     } finally {
-      setLoading(false)
+      if (requestIdRef.current === requestId) {
+        setLoading(false)
+        setBuilding(false)
+      }
+      requestAnimationFrame(() => swarm.release('results'))
     }
   }
+
+  useSwarmScrollReveal(scrollRootRef)
+
+  useEffect(() => {
+    document.documentElement.dataset.landing = '1'
+    return () => {
+      delete document.documentElement.dataset.landing
+      delete document.documentElement.dataset.scrolled
+    }
+  }, [])
+
+  useEffect(() => {
+    const el = scrollRootRef.current
+    if (!el) return
+    const onScroll = () => {
+      if (el.scrollTop > 24) {
+        document.documentElement.dataset.scrolled = '1'
+      } else {
+        delete document.documentElement.dataset.scrolled
+      }
+    }
+    onScroll()
+    el.addEventListener('scroll', onScroll, { passive: true })
+    return () => el.removeEventListener('scroll', onScroll)
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      requestIdRef.current += 1
+      swarm.release('results')
+    }
+  }, [])
 
   const handleCustomConfirm = () => {
     const title = customTitle.trim()
@@ -203,46 +286,59 @@ export default function TargetPicker({
   const cleanedLength = text.replace(/\s+/g, '').length
 
   return (
-    <div className="h-full overflow-y-auto">
-      <SwarmCursors />
-      <section id="top" className="landing-hero">
+    <div ref={scrollRootRef} className="h-full overflow-y-auto overflow-x-hidden">
+      <section
+        id="top"
+        className="landing-hero -mx-2 -mt-2 md:-mx-4 md:-mt-4"
+      >
         <img
           src="/starry-dither.png"
           alt=""
           aria-hidden="true"
           className="hero-art"
         />
-        <div className="landing-hero-frame" aria-hidden="true" />
-        <p className="pointer-events-none absolute bottom-5 left-4 z-10 font-mono text-[8px] uppercase tracking-[0.14em] text-mist-500 md:left-6">
+        <p className="hero-attribution pointer-events-none absolute bottom-5 left-4 z-10 md:left-6">
           After Van Gogh · The Starry Night · 1889 · Public domain
         </p>
-        <div className="relative z-10 mx-auto flex min-h-[300px] max-w-6xl flex-col justify-end px-4 pb-8 pt-12 md:min-h-[320px] md:px-6 md:pb-10 md:pt-16">
-          <div className="max-w-3xl">
+        <div className="landing-hero-inner relative z-10 mx-auto flex max-w-6xl flex-col justify-center px-4 pb-24 pt-16 md:px-6 md:pb-28 md:pt-20">
+          <div className="max-w-5xl">
             <div className="flex flex-wrap items-center gap-2">
               <span className="badge badge-accent">Beta</span>
               <span className="kicker">
                 Prerequisite graph // backward planning
               </span>
             </div>
-            <h1 className="hero-title mt-5">
+            <h1 className="hero-title mt-6">
               <span className="block">Don't start</span>
               <span className="block">at chapter one.</span>
-              <span className="mt-1 block text-peach-300">
+              <span className="mt-2 block text-gold-400">
                 Start from the goal.
               </span>
             </h1>
-            <p className="hero-slogan mt-3">
-              Plan backwards. Learn forwards.
+            <p className="hero-slogan mt-5">
+              <span className="hero-slogan-en">
+                Plan backwards.{' '}
+                <span className="hero-slogan-accent">Learn forwards.</span>
+              </span>
             </p>
           </div>
-          <div className="pointer-events-none absolute bottom-5 right-5 hidden items-center gap-3 font-mono text-[9px] uppercase tracking-[0.18em] text-mist-400 md:flex">
+          <button
+            type="button"
+            onClick={() =>
+              document
+                .getElementById('build')
+                ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+            }
+            className="hero-scroll-cue group absolute bottom-14 left-1/2 flex -translate-x-1/2 items-center gap-3 font-mono text-[9px] uppercase tracking-[0.18em] text-mist-400 transition-colors hover:text-mist-100 md:bottom-7"
+          >
             <span>Scroll to build</span>
-            <span className="text-peach-300">↓</span>
-          </div>
+            <span className="cue-arrow text-gold-400">↓</span>
+          </button>
         </div>
       </section>
 
-      <div className="mx-auto max-w-6xl px-3 pb-16 pt-5 md:px-5 md:pt-6">
+      <div id="build" className="mx-auto max-w-6xl scroll-mt-24 px-3 pb-16 pt-8 md:px-5 md:pt-10">
+        <p className="section-label mb-3">01 / Build your graph</p>
         <div className="flex flex-col gap-2 border-b border-ink-800 pb-4 lg:flex-row lg:items-end lg:justify-between">
           <p className="max-w-2xl text-[13px] leading-6 text-mist-300">
             Paste a paper, lecture notes, or a transcript. Pick a learning goal.
@@ -287,7 +383,7 @@ export default function TargetPicker({
         )}
         <div className="mt-4 grid gap-4 lg:mt-6 lg:grid-cols-[minmax(0,1.45fr)_minmax(300px,0.75fr)] lg:gap-6">
           <section className="flex min-w-0 flex-col gap-4">
-        <div className="panel p-4 md:p-5">
+        <div className="panel p-4 md:p-5" data-swarm-reveal>
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3 border-b border-ink-700 pb-3">
             <div className="flex items-center gap-2">
               <span className="h-2 w-2 bg-peach-300" aria-hidden="true" />
@@ -418,6 +514,14 @@ export default function TargetPicker({
           </details>
         </div>
 
+        {building && (
+          <BuildScaffold
+            containerRef={resultsScaffoldRef}
+            cards={3}
+            swarm={buildingSwarm}
+          />
+        )}
+
         {error && (
           <div className="flex items-center justify-between gap-3 rounded-lg border border-danger-400/40 bg-danger-400/10 p-3 text-sm text-danger-400">
             <span>Extraction failed: {error}</span>
@@ -432,7 +536,7 @@ export default function TargetPicker({
         )}
 
         {result && (
-          <div className="flex flex-col gap-3">
+          <div className="fade-in flex flex-col gap-3">
             <h2 className="text-sm font-medium text-mist-300">
               Choose a learning goal ({result.candidates.length} candidates)
             </h2>
@@ -559,8 +663,8 @@ export default function TargetPicker({
             </details>
           </section>
 
-          <aside id="what-you-get" className="hidden lg:block">
-            <div className="sticky top-4 flex flex-col gap-4">
+          <aside id="what-you-get" className="mt-2 lg:mt-0">
+            <div className="flex flex-col gap-4 lg:sticky lg:top-4">
               <div className="panel p-5">
                 <p className="section-label">// What you get</p>
                 <div className="mt-4 space-y-3">
@@ -582,55 +686,18 @@ export default function TargetPicker({
                 </div>
               </div>
 
-              <div className="panel p-4">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="section-label">// A graph, not an article</p>
-                  <span className="badge badge-neutral">Preview</span>
-                </div>
-                <div className="mt-3 border border-ink-700 bg-ink-950 p-3">
-                  <div className="flex flex-col items-center gap-1.5">
-                    <div className="w-full border border-peach-400/50 bg-peach-400/10 px-2 py-1.5 text-center font-mono text-[10px] text-peach-300">
-                      GOAL: understand self-attention
-                    </div>
-                    <div className="h-2 w-px bg-ink-600" />
-                    <div className="grid w-full grid-cols-3 gap-1.5">
-                      {['Q / K / V', 'softmax', 'multi-head'].map((label) => (
-                        <div
-                          key={label}
-                          className="rounded border border-ink-700 bg-ink-850 px-1 py-1 text-center text-[10px] text-mist-400"
-                        >
-                          {label}
-                        </div>
-                      ))}
-                    </div>
-                    <div className="h-2 w-px bg-ink-600" />
-                    <div className="grid w-full grid-cols-2 gap-1.5">
-                      {['dot product', 'normalize'].map((label) => (
-                        <div
-                          key={label}
-                          className="rounded border border-dashed border-ink-700 bg-ink-900 px-1 py-1 text-center text-[10px] text-mist-500"
-                        >
-                          {label}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-                <p className="mt-3 text-xs leading-5 text-mist-500">
-                  The graph is the interface. The real work is deciding where to stop.
-                </p>
-              </div>
+              <MiniGraphPreview />
 
-              <div className="flex flex-wrap gap-2">
-                <span className="badge badge-neutral">Verbatim citation checks</span>
-                <span className="badge badge-neutral">External knowledge labelled</span>
-                <span className="badge badge-neutral">Markdown export</span>
-              </div>
+              <CapabilityChips />
             </div>
           </aside>
         </div>
 
-        <details id="examples" className="mt-8 border border-ink-700 bg-ink-900/40 px-3 py-2">
+        <details
+          id="examples"
+          className="mt-8 border border-ink-700 bg-ink-900/40 px-3 py-2"
+          data-swarm-reveal
+        >
           <summary className="cursor-pointer py-1 font-mono text-[10px] uppercase tracking-[0.14em] text-mist-500">
             // Built-in examples (no API) · {builtInExamples.length}
           </summary>

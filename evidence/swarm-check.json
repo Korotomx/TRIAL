@@ -1,0 +1,118 @@
+{
+  "hero": {
+    "frame": false,
+    "heroLeft": 0,
+    "heroRight": 1430,
+    "viewport": 1440,
+    "swarm": true
+  },
+  "heroEnterTitle": {
+    "inside": 7,
+    "minLabelOpacity": 0,
+    "minCursorOpacity": 0.34
+  },
+  "shots": [
+    "swarm-hero-1440.png",
+    "swarm-mini-pinned-1440.png",
+    "swarm-extract-result-1440.png",
+    "swarm-graph-after-1440.png",
+    "swarm-scroll-reveal-1440.png",
+    "swarm-mobile-390.png"
+  ],
+  "miniHover": {
+    "open": true,
+    "text": "The anchor. Everything below is a prerequisite you secure before this."
+  },
+  "miniPinned": {
+    "expanded": "true",
+    "explain": "The anchor. Everything below is a prerequisite you secure before this."
+  },
+  "miniSoftmax": "Turns raw similarity scores into attention weights that sum to one.",
+  "preview": "A miniature of the live graph. The real map grows node by node, each with its source.",
+  "buildEnabled": false,
+  "extractBuild": {
+    "scaffold": false,
+    "buildAttr": null,
+    "stage": null,
+    "stageOpacity": "0",
+    "stats": {
+      "enabled": false,
+      "mode": "free",
+      "buildsStarted": 0,
+      "sectionBuilds": 0,
+      "lastTaskCount": 0,
+      "lastPlanId": "",
+      "droppedLowPriority": 0,
+      "resolved": false
+    }
+  },
+  "extractDone": {
+    "stage": null,
+    "scaffolds": 0,
+    "cards": 3,
+    "stats": {
+      "enabled": false,
+      "mode": "free",
+      "buildsStarted": 0,
+      "sectionBuilds": 0,
+      "lastTaskCount": 0,
+      "lastPlanId": "",
+      "droppedLowPriority": 0,
+      "resolved": false
+    }
+  },
+  "graphBuild": {
+    "scaffold": false,
+    "building": false,
+    "opacity": "1",
+    "stats": {
+      "enabled": false,
+      "mode": "free",
+      "buildsStarted": 0,
+      "sectionBuilds": 0,
+      "lastTaskCount": 0,
+      "lastPlanId": "",
+      "droppedLowPriority": 0,
+      "resolved": false
+    }
+  },
+  "graphDone": {
+    "nodes": 10,
+    "scaffold": false,
+    "opacity": "1",
+    "stats": {
+      "enabled": false,
+      "mode": "free",
+      "buildsStarted": 0,
+      "sectionBuilds": 0,
+      "lastTaskCount": 0,
+      "lastPlanId": "",
+      "droppedLowPriority": 0,
+      "resolved": false
+    }
+  },
+  "scroll": {
+    "stats": {
+      "enabled": false,
+      "mode": "free",
+      "buildsStarted": 0,
+      "sectionBuilds": 0,
+      "lastTaskCount": 0,
+      "lastPlanId": "",
+      "droppedLowPriority": 0,
+      "resolved": false
+    }
+  },
+  "mobile": {
+    "swarm": false,
+    "heroLeft": 0,
+    "heroRight": 390,
+    "scrollWidth": 390,
+    "innerWidth": 390
+  },
+  "reduced": {
+    "swarm": false,
+    "miniOpacity": "1"
+  },
+  "mockedTargets": 1
+}

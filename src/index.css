@@ -79,6 +79,7 @@ summary:focus-visible {
   *::before,
   *::after {
     animation-duration: 0ms !important;
+    animation-delay: 0ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0ms !important;
   }
@@ -205,9 +206,15 @@ summary:focus-visible {
   position: relative;
   isolation: isolate;
   overflow: hidden;
-  min-height: 320px;
+  min-height: calc(100vh - 84px);
+  min-height: calc(100svh - 84px);
   border-bottom: 1px solid var(--color-ink-700);
   background-color: var(--color-ink-950);
+}
+
+.landing-hero-inner {
+  min-height: calc(100vh - 84px);
+  min-height: calc(100svh - 84px);
 }
 
 .hero-art {
@@ -240,7 +247,14 @@ summary:focus-visible {
 
 @media (max-width: 767px) {
   .landing-hero {
-    min-height: 380px;
+    min-height: 560px;
+    min-height: calc(100vh - 84px);
+    min-height: calc(100svh - 84px);
+  }
+  .landing-hero-inner {
+    min-height: 560px;
+    min-height: calc(100vh - 84px);
+    min-height: calc(100svh - 84px);
   }
   .hero-art {
     object-position: center 30%;
@@ -271,13 +285,6 @@ summary:focus-visible {
   opacity: 0.45;
 }
 
-.landing-hero-frame {
-  position: absolute;
-  inset: 12px;
-  z-index: 3;
-  border: 1px solid rgb(243 237 226 / 0.16);
-  pointer-events: none;
-}
 
 .hero-title {
   font-family: var(--font-pixel);
@@ -285,9 +292,19 @@ summary:focus-visible {
   text-transform: uppercase;
   line-height: 0.98;
   letter-spacing: 0.01em;
-  font-size: clamp(21px, 5.2vw, 46px);
+  font-size: clamp(22px, 4.6vw, 58px);
   color: var(--color-mist-100);
   text-wrap: balance;
+  text-shadow: 0 2px 18px rgb(0 0 0 / 0.45);
+}
+
+.hero-attribution {
+  font-family: var(--font-mono);
+  font-size: 8px;
+  line-height: 1.5;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--color-mist-500);
 }
 
 .hero-sub {
@@ -301,10 +318,17 @@ summary:focus-visible {
 }
 
 .hero-slogan {
-  font-family: var(--font-script);
-  font-size: clamp(24px, 2.6vw, 34px);
-  line-height: 1.1;
-  color: var(--color-peach-300);
+  font-family: "Iowan Old Style", "Palatino Linotype", Georgia, "Times New Roman", serif;
+  font-style: italic;
+  font-weight: 400;
+  font-size: clamp(25px, 2.8vw, 40px);
+  line-height: 1.25;
+  color: var(--color-cream-100);
+  text-shadow: 0 2px 14px rgb(0 0 0 / 0.55);
+}
+
+.hero-slogan-accent {
+  color: var(--color-gold-400);
 }
 
 .kicker {
@@ -347,11 +371,36 @@ summary:focus-visible {
   transition: opacity 220ms var(--ease-out);
 }
 
+.swarm-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background-color: var(--color-ink-950);
+  background-image: radial-gradient(rgb(243 237 226 / 0.045) 0.5px, transparent 0.5px);
+  background-size: 6px 6px;
+  opacity: 0;
+  transition: opacity 240ms var(--ease-out);
+}
+
+.swarm-layer[data-stage='on'] .swarm-stage {
+  opacity: 1;
+}
+
+.swarm-canvas {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
 .swarm-cursor {
   position: absolute;
   top: 0;
   left: 0;
-  will-change: transform;
+  z-index: 2;
+  will-change: transform, opacity;
 }
 .swarm-cursor svg {
   filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.65));
@@ -370,6 +419,11 @@ summary:focus-visible {
   text-transform: uppercase;
   color: #0b0a08;
   white-space: nowrap;
+  transition: opacity 140ms var(--ease-out);
+}
+
+.swarm-layer.is-over-content .swarm-label {
+  opacity: 0;
 }
 
 /* ---------- components ---------- */
@@ -626,4 +680,380 @@ summary:focus-visible {
 }
 .react-flow__minimap-node {
   fill: var(--color-ink-600);
+}
+
+/* ---------- explainer chips ---------- */
+
+.explainer-chip {
+  position: relative;
+  cursor: pointer;
+  transition:
+    color 150ms var(--ease-out),
+    border-color 150ms var(--ease-out),
+    background-color 150ms var(--ease-out);
+}
+
+.explainer-chip.badge:hover,
+.explainer-chip.badge:focus-visible,
+.explainer-chip.badge[aria-expanded='true'] {
+  color: var(--color-mist-100);
+  border-color: var(--color-peach-300);
+  background-color: rgb(232 182 156 / 0.12);
+}
+
+.explainer-tip {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 8px);
+  z-index: 40;
+  width: max-content;
+  max-width: 230px;
+  padding: 6px 8px;
+  border: 1px solid var(--color-ink-600);
+  background: #10100c;
+  color: var(--color-mist-200);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.45;
+  letter-spacing: 0;
+  text-transform: none;
+  text-align: left;
+  white-space: normal;
+  opacity: 0;
+  transform: translate(-50%, 4px);
+  pointer-events: none;
+  transition:
+    opacity 140ms var(--ease-out),
+    transform 140ms var(--ease-out);
+}
+
+.explainer-tip.is-open {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+/* ---------- mini graph preview ---------- */
+
+.mini-graph {
+  position: relative;
+  height: 200px;
+  border: 1px solid var(--color-ink-700);
+  background: var(--color-ink-950);
+}
+
+.mini-graph-run {
+  position: absolute;
+  inset: 0;
+}
+
+.mini-graph-edges {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.mini-edge {
+  stroke: var(--color-ink-600);
+  stroke-width: 1;
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  vector-effect: non-scaling-stroke;
+  animation: miniEdgeDraw 520ms var(--ease-out) both;
+  animation-delay: calc(var(--edge-i, 0) * 70ms + 140ms);
+}
+
+.mini-node {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  padding: 6px 4px;
+  border: 1px solid var(--color-ink-700);
+  background: var(--color-ink-850);
+  color: var(--color-mist-400);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1.2;
+  text-align: center;
+  white-space: nowrap;
+  overflow: visible;
+  animation: miniNodeIn 320ms var(--ease-out) both;
+  animation-delay: calc(var(--node-i, 0) * 70ms + 60ms);
+}
+
+.mini-node--goal {
+  border-color: rgb(232 182 156 / 0.5);
+  background: rgb(232 182 156 / 0.1);
+  color: var(--color-peach-300);
+}
+
+.mini-node--detail {
+  border-style: dashed;
+  background: var(--color-ink-900);
+  color: var(--color-mist-500);
+}
+
+.mini-node:hover,
+.mini-node:focus-visible,
+.mini-node[aria-expanded='true'] {
+  border-color: var(--color-peach-300);
+  color: var(--color-mist-100);
+}
+
+.mini-node .explainer-tip {
+  font-size: 11px;
+  white-space: normal;
+}
+
+.mini-explain {
+  min-height: 46px;
+  margin-top: 12px;
+  color: var(--color-mist-300);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+@keyframes miniEdgeDraw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes miniNodeIn {
+  from {
+    opacity: 0;
+    filter: blur(2px);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+  }
+}
+
+/* ---------- build scaffold (results) ---------- */
+
+.build-scaffold {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 520px;
+}
+
+.build-scaffold-label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--color-mist-500);
+}
+
+.build-scaffold-card {
+  position: relative;
+  min-height: 150px;
+  padding: 16px;
+  overflow: hidden;
+}
+
+.build-skeleton-line {
+  height: 8px;
+  margin-bottom: 10px;
+  background: linear-gradient(
+    90deg,
+    var(--color-ink-800) 0%,
+    var(--color-ink-700) 45%,
+    var(--color-ink-800) 90%
+  );
+  background-size: 220% 100%;
+  animation: skeletonShimmer 1.3s linear infinite;
+}
+
+.build-skeleton-chip {
+  width: 62px;
+  height: 16px;
+  background: var(--color-ink-800);
+}
+
+@keyframes skeletonShimmer {
+  from {
+    background-position: 120% 0;
+  }
+  to {
+    background-position: -120% 0;
+  }
+}
+
+/* ---------- graph build ---------- */
+
+.graph-stage .react-flow {
+  transition: opacity 320ms var(--ease-out);
+}
+
+.graph-stage.is-building .react-flow {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.graph-build-scaffold {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  pointer-events: none;
+}
+
+.graph-build-caption {
+  position: absolute;
+  left: 50%;
+  top: 8%;
+  transform: translateX(-50%);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--color-mist-500);
+}
+
+.graph-scaffold-node {
+  position: absolute;
+  padding: 10px 12px;
+  border: 1px dashed var(--color-ink-600);
+  background: rgb(16 14 11 / 0.78);
+  color: var(--color-mist-400);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-align: center;
+  text-transform: uppercase;
+  animation: scaffoldPulse 1.6s ease-in-out infinite;
+}
+
+.graph-scaffold-node.is-goal {
+  border-color: rgb(232 182 156 / 0.55);
+  background: rgb(232 182 156 / 0.08);
+  color: var(--color-peach-300);
+}
+
+.graph-scaffold-edge {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+}
+
+@keyframes scaffoldPulse {
+  0%,
+  100% {
+    opacity: 0.5;
+  }
+  50% {
+    opacity: 0.95;
+  }
+}
+
+/* The swarm types these labels on canvas; keep the DOM copy invisible. */
+.build-scaffold--swarm [data-build-text],
+.graph-build-scaffold [data-build-text] {
+  color: transparent;
+}
+
+/* Fallback drawing when the cursor swarm is unavailable: sweep each card in. */
+.build-scaffold--fallback .build-scaffold-card {
+  border-color: var(--color-ink-700);
+  clip-path: inset(0 100% 0 0);
+  animation: buildSweep 700ms var(--ease-out) both;
+  animation-delay: calc(var(--card-i, 0) * 280ms + 120ms);
+}
+
+.build-scaffold--fallback .build-scaffold-label {
+  animation: fadeIn 400ms var(--ease-out) both;
+}
+
+@keyframes buildSweep {
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+/* Canvas strokes replace the placeholder chrome while building. */
+.build-scaffold--swarm .build-scaffold-card,
+.graph-scaffold-node {
+  border-color: transparent;
+  background: transparent;
+}
+
+.graph-scaffold-node {
+  display: flex;
+  min-height: 56px;
+  align-items: center;
+  justify-content: center;
+}
+
+.build-scaffold-frame {
+  height: 1px;
+  width: 100%;
+}
+
+/* ---------- landing: hero bleeds behind the nav ---------- */
+
+html[data-landing] .app-header {
+  position: fixed;
+  inset: 0 0 auto 0;
+  border-bottom-color: transparent;
+  background-color: transparent;
+  background-image: none;
+  backdrop-filter: none;
+  transition:
+    background-color 200ms var(--ease-out),
+    border-color 200ms var(--ease-out),
+    backdrop-filter 200ms var(--ease-out);
+}
+
+html[data-landing][data-scrolled='1'] .app-header {
+  background-color: rgb(11 10 8 / 0.94);
+  border-bottom-color: var(--color-ink-700);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+
+html[data-landing] .landing-hero,
+html[data-landing] .landing-hero-inner {
+  min-height: 100vh;
+  min-height: 100svh;
+}
+
+html[data-landing] .landing-hero-inner {
+  padding-top: 7.5rem;
+}
+
+/* ---------- scroll cue ---------- */
+
+.cue-arrow {
+  display: inline-block;
+  animation: cueBounce 1.8s var(--ease-out) infinite;
+}
+
+.hero-scroll-cue:hover .cue-arrow,
+.hero-scroll-cue:focus-visible .cue-arrow {
+  animation-play-state: paused;
+  transform: translateY(6px);
+  opacity: 1;
+}
+
+@keyframes cueBounce {
+  0%,
+  100% {
+    transform: translateY(-2px);
+    opacity: 0.55;
+  }
+  50% {
+    transform: translateY(4px);
+    opacity: 1;
+  }
+}
+
+html[data-landing] .app-header {
+  text-shadow: 0 1px 12px rgb(0 0 0 / 0.85);
+}
+
+html[data-landing] .app-header .text-mist-500,
+html[data-landing] .app-header .text-mist-600 {
+  color: var(--color-mist-300);
 }

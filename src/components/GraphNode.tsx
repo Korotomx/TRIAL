@@ -99,6 +99,13 @@ export default function GraphNodeCard({ data, selected }: NodeProps<GraphNodeFlo
         directKnown ? 'opacity-60' : ''
       }`}
     >
+      {node.main && !node.external && (
+        <span
+          className="absolute bottom-2 left-0 top-2 w-[3px] rounded bg-gold-400"
+          title="Main line"
+          aria-label="Main line"
+        />
+      )}
       {isKnown && (
         <span className="absolute -right-1.5 -top-1.5 z-10 flex h-4 w-4 items-center justify-center rounded-full bg-success-400 text-[10px] leading-none text-white">
           ✓

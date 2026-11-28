@@ -1,6 +1,6 @@
-export const MAX_MATERIAL_CHARS = 120_000
+export const MAX_MATERIAL_CHARS = 400_000
 export const MAX_FILE_BYTES = 20 * 1024 * 1024
-export const MAX_PDF_PAGES = 60
+export const MAX_PDF_PAGES = 120
 
 const SUPPORTED_EXTENSIONS = ['.md', '.markdown', '.txt', '.pdf'] as const
 

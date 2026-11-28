@@ -1,19 +1,37 @@
 import { useEffect, useState } from 'react'
 import Canvas from './components/Canvas'
+import SwarmCursors from './components/SwarmCursors'
 
 export default function App() {
   const [crt, setCrt] = useState(
     () => window.localStorage.getItem('backward-crt') !== 'off',
   )
+  const [debug] = useState(
+    () => new URLSearchParams(window.location.search).get('swarm-debug') === '1',
+  )
+  const [stats, setStats] = useState<Record<string, unknown> | null>(null)
 
   useEffect(() => {
     window.localStorage.setItem('backward-crt', crt ? 'on' : 'off')
   }, [crt])
 
+  useEffect(() => {
+    if (!debug) return
+    const read = () =>
+      setStats({
+        swarm: window.__swarm ? { ...window.__swarm } : null,
+        layer: !!document.querySelector('.swarm-layer'),
+        width: window.innerWidth,
+      })
+    read()
+    const timer = window.setInterval(read, 500)
+    return () => window.clearInterval(timer)
+  }, [debug])
+
   return (
     <div className="flex h-full flex-col">
       {crt && <div className="crt-overlay" aria-hidden="true" />}
-      <header className="relative z-40 flex items-center gap-3 border-b border-ink-700 bg-ink-950/95 px-4 py-2.5 md:px-6">
+      <header className="app-header relative z-40 flex items-center gap-3 border-b border-ink-700 bg-ink-950/95 px-4 py-2.5 md:px-6">
         <img
           src="/backward-icon.png"
           alt="Backward"
@@ -56,6 +74,27 @@ export default function App() {
       <main className="relative min-h-0 flex-1 overflow-hidden p-2 md:p-4">
         <Canvas />
       </main>
+      <SwarmCursors />
+      {debug && (
+        <pre
+          data-swarm-debug
+          style={{
+            position: 'fixed',
+            left: 8,
+            bottom: 8,
+            zIndex: 9999,
+            margin: 0,
+            padding: '6px 8px',
+            border: '1px solid #e6c45a',
+            background: 'rgba(11,10,8,.92)',
+            color: '#e6c45a',
+            font: '10px/1.4 monospace',
+            whiteSpace: 'pre-wrap',
+          }}
+        >
+          {JSON.stringify(stats, null, 1)}
+        </pre>
+      )}
     </div>
   )
 }

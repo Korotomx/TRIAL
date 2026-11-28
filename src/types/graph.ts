@@ -68,6 +68,8 @@ export interface GraphNode {
   status: DecompositionStatus
   confidence: number
   mastery: 'unknown' | 'known' | 'learning' | 'skip'
+  /** plan 模式标注的主线节点 */
+  main?: boolean
   /** 由推导链自动完成；为 true 时 mastery 必为 known */
   derived?: boolean
   effortMin?: number

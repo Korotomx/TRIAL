@@ -5,6 +5,9 @@ import tailwindcss from '@tailwindcss/vite'
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
+    watch: {
+      ignored: ['**/.scratch/**', '**/evidence/**'],
+    },
     proxy: {
       '/functions': {
         target: 'https://prereq-graph-za77za4aexl.qoder.zone',

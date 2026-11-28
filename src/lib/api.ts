@@ -49,6 +49,7 @@ export interface ExpandInput {
     status: DecompositionStatus
   }
   lens: Lens
+  mode?: 'plan' | 'children'
   maxChildren: number
   paperText: string
   allowExternal?: boolean
@@ -76,6 +77,7 @@ export interface ExpandChild {
   externalSources?: ExternalSource[]
   illustrative?: boolean
   micro?: MicroData
+  main?: boolean
   verified?: boolean
   support?: 'unchecked'
   confidence: number
@@ -170,6 +172,8 @@ const ERROR_MESSAGES: Record<string, string> = {
   invalid_input: 'Invalid input. Check the material and try again.',
   invalid_json: 'The model returned malformed JSON. Try again.',
   network_error: 'Network request failed or timed out. Try again.',
+  rate_limited: '请求太频繁，请稍后再试',
+  busy: '服务繁忙，请稍后再试',
   http_400: 'Request rejected by the server (HTTP 400).',
   http_401: 'Invalid key or missing permission (HTTP 401).',
   http_403: 'Request rejected — possibly Origin or permission (HTTP 403).',

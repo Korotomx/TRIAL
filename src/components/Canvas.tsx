@@ -55,11 +55,15 @@ import EvidenceDrawer, { EvidencePopover } from './EvidenceDrawer'
 import NodeActionMenu from './NodeActionMenu'
 import DetailBar from './DetailBar'
 import TargetPicker from './TargetPicker'
+import GraphBuildScaffold from './GraphBuildScaffold'
+import { swarm } from '../lib/swarm'
+import { planFromContainer, toBuildRect } from '../lib/swarmPlan'
+import { SWARM_TIMING } from '../lib/swarmTiming'
 
 const nodeTypes = { graphNode: GraphNodeCard }
 const edgeTypes = { routedEdge: RoutedEdge }
 
-const INITIAL_NODE_CAP = 15
+const INITIAL_NODE_CAP = 20
 
 const DEAD_END_STATUSES: ReadonlySet<DecompositionStatus> = new Set([
   'atomic_definition',
@@ -201,6 +205,11 @@ export default function Canvas() {
   }, [])
 
   const [allNodes, setAllNodes] = useState<GraphNodeFlow[]>([])
+  const [graphBuild, setGraphBuild] = useState<'idle' | 'building' | 'done'>('idle')
+  const graphScaffoldRef = useRef<HTMLDivElement | null>(null)
+  const prevNodeIdsRef = useRef<Set<string>>(new Set())
+  const flashArmedRef = useRef(false)
+  const allNodesRef = useRef<GraphNodeFlow[]>([])
   const [allEdges, setAllEdges] = useState<Edge[]>([])
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
   const [evidenceNodeId, setEvidenceNodeId] = useState<string | null>(null)
@@ -276,6 +285,74 @@ export default function Canvas() {
       cancelled = true
     }
   }, [graph])
+
+  useEffect(() => {
+    allNodesRef.current = allNodes
+  }, [allNodes])
+
+  useEffect(() => {
+    if (graphBuild !== 'building') return
+    let cancelled = false
+    const raf = requestAnimationFrame(() => {
+      const el = graphScaffoldRef.current
+      if (!el || !swarm.isEnabled()) {
+        if (!cancelled) setGraphBuild('done')
+        return
+      }
+      void swarm
+        .build(
+          planFromContainer(el, {
+            id: 'graph',
+            label: 'Drawing the prerequisite tree',
+            minDurationMs: SWARM_TIMING.GRAPH_REVEAL_MS,
+          }),
+        )
+        .then(() => {
+          if (cancelled) return
+          setGraphBuild('done')
+          requestAnimationFrame(() => {
+            swarm.release('graph')
+            const nodes = [
+              ...document.querySelectorAll<HTMLElement>('.react-flow__node'),
+            ]
+            if (nodes.length > 0) {
+              swarm.flash(
+                nodes.map((node) => toBuildRect(node.getBoundingClientRect())),
+                SWARM_TIMING.GRAPH_FLASH_MS,
+              )
+            }
+            prevNodeIdsRef.current = new Set(
+              allNodesRef.current.map((node) => node.id),
+            )
+            flashArmedRef.current = true
+          })
+        })
+    })
+    return () => {
+      cancelled = true
+      cancelAnimationFrame(raf)
+    }
+  }, [graphBuild])
+
+  useEffect(() => {
+    if (graphBuild !== 'done' || !flashArmedRef.current || !swarm.isEnabled()) {
+      return
+    }
+    const previous = prevNodeIdsRef.current
+    const added = allNodes.filter((node) => !previous.has(node.id))
+    prevNodeIdsRef.current = new Set(allNodes.map((node) => node.id))
+    if (added.length === 0) return
+    const raf = requestAnimationFrame(() => {
+      const rects = added.flatMap((node) => {
+        const el = document.querySelector<HTMLElement>(
+          `.react-flow__node[data-id="${window.CSS.escape(node.id)}"]`,
+        )
+        return el ? [toBuildRect(el.getBoundingClientRect())] : []
+      })
+      if (rects.length > 0) swarm.flash(rects, SWARM_TIMING.GRAPH_FLASH_MS)
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [allNodes, graphBuild])
 
   useEffect(() => {
     if (selectedNodeId && !visibleIds.has(selectedNodeId)) {
@@ -394,6 +471,7 @@ export default function Canvas() {
     paperTextForCall: string,
     lensOverride?: Lens,
     focus?: string,
+    mode?: 'plan' | 'children',
   ): Promise<ExpandOutcome> => {
     const parent = g.nodes.find((n) => n.id === id)
     if (!parent) throw new Error('node_not_found')
@@ -410,6 +488,7 @@ export default function Canvas() {
           status: parent.status,
         },
         lens: lensOverride ?? g.lens,
+        ...(mode ? { mode } : {}),
         maxChildren: 3,
         paperText: paperTextForCall,
         allowExternal: !strictSource,
@@ -468,6 +547,7 @@ export default function Canvas() {
           mastery: 'unknown' as const,
           childrenLoaded: false,
           ...(child.micro ? { micro: child.micro } : {}),
+          ...(child.main ? { main: true } : {}),
         }
         const newNode: GraphNode = child.external
           ? {
@@ -504,7 +584,8 @@ export default function Canvas() {
       const newEdges: GraphEdge[] = []
       for (const edge of res.edges) {
         const from = idRemap.get(edge.from) ?? edge.from
-        const key = `${from}|${edge.to}|${edge.type}`
+        const to = idRemap.get(edge.to) ?? edge.to
+        const key = `${from}|${to}|${edge.type}`
         if (edgeKeys.has(key)) continue
         edgeKeys.add(key)
         let edgeId = edge.id
@@ -512,7 +593,7 @@ export default function Canvas() {
           edgeId = `${edge.id}-${suffix}`
         }
         edgeIds.add(edgeId)
-        newEdges.push({ ...edge, id: edgeId, from })
+        newEdges.push({ ...edge, id: edgeId, from, to })
       }
 
       return {
@@ -677,52 +758,81 @@ export default function Canvas() {
       startGraph.nodes.map((n) => [n.id, n.mastery]),
     )
     let currentId = 'goal'
+    const depthFromGoal = (graph: GraphData) => {
+      const depth = new Map<string, number>([['goal', 0]])
+      let changed = true
+      while (changed) {
+        changed = false
+        for (const edge of graph.edges) {
+          const parentDepth = depth.get(edge.to)
+          if (parentDepth === undefined) continue
+          const next = parentDepth + 1
+          if ((depth.get(edge.from) ?? -1) < next) {
+            depth.set(edge.from, next)
+            changed = true
+          }
+        }
+      }
+      return depth
+    }
+
     try {
       setInitialStage('goal')
       setExpandingId('goal')
-      const goalOutcome = await expandOnce(g, m, 'goal', text)
-      g = goalOutcome.graph
-      m = goalOutcome.mastery
+      const planOutcome = await expandOnce(
+        g,
+        m,
+        'goal',
+        text,
+        undefined,
+        undefined,
+        'plan',
+      )
+      g = planOutcome.graph
+      m = planOutcome.mastery
       setGraph(g)
       setMastery(m)
       if (
-        goalOutcome.added.length === 0 ||
-        LOST_STATUSES.has(goalOutcome.status)
+        planOutcome.added.length === 0 ||
+        LOST_STATUSES.has(planOutcome.status)
       ) {
         return
       }
 
-      const candidates = goalOutcome.added.filter((n) => !n.external)
-      if (candidates.length === 0) {
-        showToast('Layer 3 did not resolve. Click a node to retry.')
-        return
-      }
-
-      setInitialStage('child')
-      let thirdLayerOk = false
+      // Guarantee at least three layers below the goal: expand the deepest
+      // frontier node until depth 3 (max two extra calls).
+      let depth = depthFromGoal(g)
+      let maxDepth = Math.max(0, ...depth.values())
       let attempts = 0
-      for (const candidate of candidates) {
-        if (attempts >= 2) break
-        if (g.nodes.length >= INITIAL_NODE_CAP) break
+      while (
+        maxDepth < 3 &&
+        attempts < 2 &&
+        g.nodes.length < INITIAL_NODE_CAP
+      ) {
+        const deepest = [...g.nodes]
+          .filter(
+            (n) =>
+              !n.external &&
+              n.status === 'structured' &&
+              !n.childrenLoaded &&
+              (depth.get(n.id) ?? -1) === maxDepth,
+          )
+          .sort((a, b) => Number(b.main ?? false) - Number(a.main ?? false))[0]
+        if (!deepest) break
         attempts += 1
-        currentId = candidate.id
-        setExpandingId(candidate.id)
-        const outcome = await expandOnce(g, m, candidate.id, text)
+        currentId = deepest.id
+        setInitialStage('child')
+        setExpandingId(deepest.id)
+        const outcome = await expandOnce(g, m, deepest.id, text)
         g = outcome.graph
         m = outcome.mastery
         setGraph(g)
         setMastery(m)
-        if (
-          (outcome.status === 'structured' ||
-            outcome.status === 'contested') &&
-          outcome.added.length > 0
-        ) {
-          thirdLayerOk = true
-          break
-        }
+        depth = depthFromGoal(g)
+        maxDepth = Math.max(0, ...depth.values())
       }
-      if (!thirdLayerOk) {
-        showToast('Layer 3 did not resolve. Click a node to retry.')
+      if (maxDepth < 3) {
+        showToast('Only 2 layers found. Expand a node to go deeper.')
       }
     } catch (err) {
       setExpandError({ nodeId: currentId, message: apiErrorMessage(err) })
@@ -787,6 +897,9 @@ export default function Canvas() {
     setEmptyExpandIds(new Set())
     setRefineLens({})
     setToast(null)
+    prevNodeIdsRef.current = new Set()
+    flashArmedRef.current = false
+    setGraphBuild(swarm.isEnabled() ? 'building' : 'done')
 
     const start = async () => {
       let initialGraph = nextGraph
@@ -836,6 +949,9 @@ export default function Canvas() {
     setEmptyExpandIds(new Set())
     setRefineLens({})
     setToast(null)
+    prevNodeIdsRef.current = new Set()
+    flashArmedRef.current = false
+    setGraphBuild(swarm.isEnabled() ? 'building' : 'done')
     void runInitialExpansion(nextGraph, paperTextRef.current)
   }
 
@@ -873,6 +989,10 @@ export default function Canvas() {
     setEmptyExpandIds(new Set())
     setRefineLens({})
     setToast(null)
+    prevNodeIdsRef.current = new Set()
+    flashArmedRef.current = false
+    setGraphBuild('idle')
+    swarm.release()
   }
 
   const handleLoadSample = (nextGraph: GraphData) => {
@@ -895,6 +1015,9 @@ export default function Canvas() {
     setEmptyExpandIds(new Set())
     setRefineLens({})
     setToast(null)
+    prevNodeIdsRef.current = new Set()
+    flashArmedRef.current = false
+    setGraphBuild(swarm.isEnabled() ? 'building' : 'done')
   }
 
   const handleResume = (snapshot: PrereqSnapshot) => {
@@ -919,6 +1042,9 @@ export default function Canvas() {
     setEmptyExpandIds(new Set())
     setRefineLens({})
     setToast(null)
+    prevNodeIdsRef.current = new Set()
+    flashArmedRef.current = false
+    setGraphBuild(swarm.isEnabled() ? 'building' : 'done')
   }
 
   const updateEvidencePos = useCallback(() => {
@@ -1369,7 +1495,12 @@ export default function Canvas() {
         </div>
       )}
       <div ref={canvasWrapRef} className="relative min-h-0 flex-1">
-        <div className="dark absolute inset-0 overflow-hidden rounded-xl border border-ink-800 bg-ink-950">
+        <div
+          className={`dark graph-stage absolute inset-0 overflow-hidden rounded-xl border border-ink-800 bg-ink-950 ${
+            graphBuild === 'building' ? 'is-building' : ''
+          }`}
+          data-graph-build={graphBuild}
+        >
           <div
             className="pointer-events-none absolute inset-0 z-0 bg-[radial-gradient(ellipse_70%_50%_at_50%_10%,rgb(232_182_156_/_0.05),transparent_70%)]"
             aria-hidden="true"
@@ -1397,10 +1528,15 @@ Pinch to zoom · drag to pan
               <span className="inline-block h-px w-5 border-t border-dotted border-danger-400" /> Contradiction
             </span>
           </div>
+          {graphBuild === 'building' && (
+            <GraphBuildScaffold containerRef={graphScaffoldRef} />
+          )}
           {allNodes.length === 0 ? (
-            <div className="flex h-full items-center justify-center">
-              <p className="text-sm text-mist-500">Laying out the graph…</p>
-            </div>
+            graphBuild === 'building' ? null : (
+              <div className="flex h-full items-center justify-center">
+                <p className="text-sm text-mist-500">Laying out the graph…</p>
+              </div>
+            )
           ) : (
             <ReactFlow
               nodes={displayNodes}

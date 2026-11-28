@@ -7,6 +7,7 @@ import {
   parseJudgeOutput,
   type JudgeVerdict,
 } from './verify.ts'
+import { limiter, type LimitDeny } from './rateLimit.ts'
 
 const NODE_TYPES = [
   'goal', 'claim', 'concept', 'skill', 'evidence',
@@ -35,8 +36,8 @@ const TYPE_BY_KIND: Record<(typeof TARGET_KINDS)[number], (typeof TARGET_TYPES)[
   definition: 'concept', fact: 'conclusion', phenomenon: 'conclusion', question: 'concept',
 }
 
-const MAX_BODY_CHARS = 240_000
-const MAX_PAPER_CHARS = 120_000
+const MAX_BODY_CHARS = 900_000
+const MAX_PAPER_CHARS = 400_000
 const MAX_FIELD_CHARS = 1_000
 const UPSTREAM_TIMEOUT_MS = 60_000
 
@@ -69,16 +70,20 @@ interface FigureCaptionInput {
   caption: string
 }
 
+type ExpandMode = 'children' | 'plan'
+
 interface ExpandInput {
   target: string
   node: { id: string; title: string; oneLine: string; whyNeeded: string; type: string; status: string }
   lens: string
+  mode: ExpandMode
   maxChildren: number
   paperText: string
   allowExternal: boolean
   externalUsed: number
   externalDepth: number
   figureCaptions: FigureCaptionInput[]
+  focus?: string
 }
 
 function withinLimit(v: unknown, max: number): v is string {
@@ -103,6 +108,11 @@ function parseExpandInput(raw: unknown): ExpandInput | null {
     node.whyNeeded.length > MAX_FIELD_CHARS || node.id.length > 200
   ) return null
   if (!withinLimit(o.paperText, MAX_PAPER_CHARS)) return null
+  let mode: ExpandMode = 'children'
+  if (o.mode !== undefined) {
+    if (o.mode !== 'children' && o.mode !== 'plan') return null
+    mode = o.mode
+  }
   let maxChildren = 3
   if (o.maxChildren !== undefined) {
     if (typeof o.maxChildren !== 'number' || !Number.isInteger(o.maxChildren) || o.maxChildren < 1 || o.maxChildren > 5) return null
@@ -148,6 +158,7 @@ function parseExpandInput(raw: unknown): ExpandInput | null {
       whyNeeded: node.whyNeeded, type: node.type, status: node.status,
     },
     lens: o.lens,
+    mode,
     maxChildren,
     paperText: o.paperText,
     allowExternal,
@@ -158,13 +169,52 @@ function parseExpandInput(raw: unknown): ExpandInput | null {
   }
 }
 
+const DECOMPOSITION_DOCTRINE = [
+  '你是推导链设计者，不是摘要器。你的任务不是把主题分类，而是回答：要理解/推导出这个节点，必须先具备什么？',
+  '前置的判定：拿掉它，目标的那一步就推不出来。只是相关、更基础的名词、背景信息都不算前置。',
+  '一层给最小充分集（2–4 个），按推导顺序排列：第一个是最直接的前驱，后面的依次更靠下。',
+  '节点粒度：10–20 分钟能学会的一个概念或一个操作。不要把一章当一个节点，也不要把一个符号当一个节点。',
+  'oneLine 必须写「它在推导里做什么」（例：把相似度转成权重，才能加权求和），禁止「介绍 X / 了解 X / 学习 X」。',
+  'whyNeeded 必须回答「拿掉它，哪一步推不出来」，不能只写「需要先学 X」。',
+  '主链必须是一条链：A 需要 B、B 需要 C，而不是同一层的三个并列主题。',
+  '语言统一用中文；专有名词保留英文原词（softmax、query、residual connection）。',
+  '只依据 user 消息里的 paperText；quote 必须逐字连续摘录，并且直接支持 oneLine。绝不编造引文或把外部知识伪装成原文；没有原文依据但确实必需的前置，按当前模式的 external 规则处理。',
+]
+
+function buildPlanPrompt(focus?: string): string {
+  const rules = [
+    ...DECOMPOSITION_DOCTRINE,
+    '只输出一个 JSON 对象，不要输出任何其他文字、解释或 Markdown 代码块。',
+    '输出格式：{"status":"structured","nodes":[...],"stopReason":"..."}',
+    'nodes 每项：{"key":"n1","parent":null,"title":"...","type":"concept","oneLine":"...","whyNeeded":"...","source":{"section":"...","quote":"..."},"confidence":0.8,"main":true}',
+    '规则：',
+    '1. parent=null 表示目标的直接前置；其他 parent 必须是本数组里已出现过的 key。禁止自引用和环。',
+    '2. 第一层要列全目标的必要直接前置（通常 2–4 个），不能只挑一个。',
+    '3. 总共 4–9 个节点；从目标往下至少 3 层、最多 4 层（直接前置算第 1 层）。',
+    '4. main=true 标出主线：同层最多一个；主线必须从第一层的一个节点起，连续向下贯穿至少 3 层。',
+    '5. 优先用原文节点：有 source.quote 的节点照常输出。',
+    '6. 材料没有直接依据、但这是理解目标所必需的前置时，仍然输出该节点，并用 external 格式：external=true、source=null、sourceNote 写领域/概念（不写页码/DOI/作者），不要因为找不到引文就省略节点，也不要把外部内容伪装成原文。外部节点最多 3 个。',
+    '7. 只有当目标本身已是原子事实/定义/技能，或材料与目标完全无关时才放弃：返回对应 status（atomic_* / ill_structured / insufficient_source / unknown），nodes 为空数组，并用 stopReason 说明。不要因为「原文没写」就返回 insufficient_source。',
+    `8. 节点 type 取：${NODE_TYPES.filter((t) => t !== 'goal').join('/')}；status 只有结构化时才用 structured。`,
+    '9. 所有字段保持精炼：oneLine / whyNeeded 各不超过 60 字，quote 只摘与 oneLine 最相关的一句；不要输出解释性文字，保证整个 JSON 不被截断。',
+    '10. confidence 为 0 到 1 的小数。',
+    ...(focus
+      ? [`11. 学习者本次指定了关注点：${focus}。先直接回答这个关注点，再把回答所需但尚未出现的前置作为 nodes 输出；不要只给解释而不产出节点。主线围绕该关注点组织，但仍必须是理解当前节点的真实前置，不得为了迎合关注点而编造引文。`]
+      : []),
+  ]
+  return rules.join('\n')
+}
+
 function buildSystemPrompt(
+  mode: ExpandMode,
   maxChildren: number,
   allowExternal: boolean,
   focus?: string,
 ): string {
+  if (mode === 'plan') return buildPlanPrompt(focus)
   const rules = [
-    '你是先修知识图谱的分解器。只输出一个 JSON 对象，不要输出任何其他文字、解释或 Markdown 代码块。',
+    ...DECOMPOSITION_DOCTRINE,
+    '只输出一个 JSON 对象，不要输出任何其他文字、解释或 Markdown 代码块。',
     '输出格式：{"status":"...","children":[...],"edges":[...],"stopReason":"...","lenses":[...],"questions":[...]}',
     `status 取值：${STATUSES.join(' | ')}`,
     'children 每项：{"title":"...","type":"concept","oneLine":"...","whyNeeded":"...","source":{"section":"...","quote":"..."},"confidence":0.8,"micro":{"kind":"figure|svg|template","figureId":"fig-1","caption":"...","bullets":["..."],"svg":"<svg ...>"}}',
@@ -180,7 +230,7 @@ function buildSystemPrompt(
     `7. 主题太宽或目标模糊 → ill_structured，children 与 edges 为空数组；lenses 给 2-3 个最合适的视角，取值：${LENSES.join('/')}；questions 给 3 个帮用户收敛目标的问题，每条不超过 200 字。`,
     '8. 来源冲突或学界有争议 → contested，children 至少 2 个，edges 必须同时包含 type=supports 和 type=contradicts，分别表示支持/反对两支。',
     '9. 源文未覆盖 → insufficient_source；找不到依据 → unknown；两者 children 与 edges 均为空数组，stopReason 说明缺什么。',
-    `10. children 最多 ${maxChildren} 个，按对目标的重要性排序。`,
+    `10. children 给 2–${maxChildren} 个，按推导顺序排列：第一个是最直接的前驱，不能只给一个。`,
     '11. confidence 为 0 到 1 的小数；oneLine/whyNeeded/warrant 用中文，quote 保留论文原文语言。',
     '12. whyNeeded 必须回答「这个前置在整条推导里承担什么、为什么非它不可」，不能只写「需要先学 X」。',
     '13. 对常被当成任意设计选择的定义/函数（如 sigmoid、softmax），oneLine/whyNeeded 要写出约束它的条件（归一化、最小假设等），不要只给定义。',
@@ -263,6 +313,8 @@ interface ValidatedChildBase {
   whyNeeded: string
   confidence: number
   micro?: MicroData
+  /** plan 模式下模型标注的主线节点 */
+  main?: boolean
 }
 
 const MICRO_TYPES = new Set(['concept', 'skill', 'definition', 'evidence'])
@@ -546,6 +598,112 @@ function validateModelOutput(raw: unknown, input: ExpandInput): ValidatedOutput 
   }
 }
 
+/**
+ * Plan mode: the model returns a flat mini-tree (key/parent) covering all first-layer
+ * prerequisites and a ≥3-level main chain. Convert it to the existing children+edges
+ * shape so validation and verification can be reused unchanged.
+ */
+function validatePlanOutput(raw: unknown, input: ExpandInput): ValidatedOutput | null {
+  if (typeof raw !== 'object' || raw === null) return null
+  const o = raw as Record<string, unknown>
+  if (!includes(STATUSES, o.status)) return null
+  if (!Array.isArray(o.nodes)) return null
+
+  if (o.status !== 'structured' && o.status !== 'contested') {
+    return {
+      status: o.status,
+      children: [],
+      edges: [],
+      externalDropped: 0,
+      ...(isNonEmptyString(o.stopReason) ? { stopReason: o.stopReason.slice(0, 300) } : {}),
+    }
+  }
+
+  const nodes: Array<{ key: string; parent: string | null; main: boolean; child: ValidatedChild }> = []
+  const seen = new Set<string>()
+  let externalCount = 0
+  for (const rawNode of o.nodes.slice(0, 12)) {
+    if (typeof rawNode !== 'object' || rawNode === null) continue
+    const n = rawNode as Record<string, unknown>
+    if (!isNonEmptyString(n.key)) continue
+    const key = n.key.trim()
+    if (key.length > 20 || seen.has(key)) continue
+    let parent: string | null = null
+    if (n.parent !== null && n.parent !== undefined) {
+      if (!isNonEmptyString(n.parent)) continue
+      parent = n.parent.trim()
+    }
+    let child: ValidatedChild | null = null
+    if (n.external === true) {
+      if (!input.allowExternal || externalCount >= MAX_EXTERNAL_CHILDREN) continue
+      const external = validateExternalChild(n)
+      if (!external) continue
+      externalCount += 1
+      child = { ...external.child, external: true, id: '', modelIndex: 0 }
+    } else {
+      const original = validateChild(n, input)
+      if (!original) continue
+      child = { ...original, external: false, id: '', modelIndex: 0 }
+    }
+    seen.add(key)
+    nodes.push({ key, parent, main: n.main === true, child })
+  }
+
+  if (nodes.length === 0) {
+    return { status: 'insufficient_source', children: [], edges: [], externalDropped: 0 }
+  }
+
+  const byKey = new Map(nodes.map((n) => [n.key, n]))
+  let kept = nodes.filter((n) => n.parent === null || byKey.has(n.parent))
+  let pruned = true
+  while (pruned) {
+    pruned = false
+    const keptKeys = new Set(kept.map((n) => n.key))
+    const next = kept.filter((n) => n.parent === null || keptKeys.has(n.parent))
+    if (next.length !== kept.length) {
+      kept = next
+      pruned = true
+    }
+  }
+  if (kept.length === 0) {
+    return { status: 'insufficient_source', children: [], edges: [], externalDropped: 0 }
+  }
+
+  for (const node of kept) {
+    let cursor: string | null = node.parent
+    let steps = 0
+    while (cursor) {
+      if (cursor === node.key) return null
+      const parent = byKey.get(cursor)
+      cursor = parent ? parent.parent : null
+      steps += 1
+      if (steps > 12) return null
+    }
+  }
+
+  const idByKey = new Map<string, string>()
+  kept.forEach((n, i) => idByKey.set(n.key, `${input.node.id}-c${i + 1}`))
+
+  const children: ValidatedChild[] = kept.map((n, i) => ({
+    ...n.child,
+    id: idByKey.get(n.key) as string,
+    modelIndex: i + 1,
+    ...(n.main ? { main: true } : {}),
+  }))
+
+  const edges: ValidatedOutput['edges'] = kept.map((n, i) => ({
+    id: `${input.node.id}-e${i + 1}`,
+    from: idByKey.get(n.key) as string,
+    to: n.parent === null ? input.node.id : (idByKey.get(n.parent) as string),
+    type: 'requires',
+    warrant: n.child.whyNeeded,
+    confidence: n.child.confidence,
+    required: true,
+  }))
+
+  return { status: o.status, children, edges, externalDropped: 0 }
+}
+
 function shouldForceExternal(input: ExpandInput, result: ValidatedOutput): boolean {
   return (
     input.allowExternal &&
@@ -561,33 +719,68 @@ interface ForcedExternalOutcome {
 }
 
 function expandContext(input: ExpandInput): string {
-  const limit = 24_000
   const text = input.paperText
-  if (text.length <= limit) return text
+  const headChars = 8_000
+  const windowChars = 16_000
+  const totalLimit = 40_000
+  if (text.length <= totalLimit) return text
+
+  const windows: Array<{ start: number; end: number }> = []
+  const addWindow = (center: number) => {
+    const start = Math.max(0, Math.min(center - 8_000, text.length - windowChars))
+    const end = Math.min(text.length, start + windowChars)
+    if (windows.some((w) => start < w.end && end > w.start)) return
+    windows.push({ start, end })
+  }
 
   const needles = [input.node.title, input.node.oneLine]
   for (const needle of needles) {
     const trimmed = needle.trim()
     if (!trimmed) continue
     const index = text.indexOf(trimmed)
-    if (index < 0) continue
-    const start = Math.max(0, Math.min(index - 6_000, text.length - limit))
-    return text.slice(start, start + limit)
+    if (index >= 0) addWindow(index)
+    if (windows.length >= 2) break
   }
 
-  const terms = input.node.title
-    .split(/[\s，。、；：()（）/]+/)
-    .map((t) => t.trim())
-    .filter((t) => t.length >= 2)
-    .slice(0, 6)
-  for (const term of terms) {
-    const index = text.indexOf(term)
-    if (index < 0) continue
-    const start = Math.max(0, Math.min(index - 6_000, text.length - limit))
-    return text.slice(start, start + limit)
+  if (windows.length === 0) {
+    const terms = input.node.title
+      .split(/[\s，。、；：()（）/]+/)
+      .map((t) => t.trim())
+      .filter((t) => t.length >= 2)
+      .slice(0, 6)
+    for (const term of terms) {
+      const index = text.indexOf(term)
+      if (index < 0) continue
+      addWindow(index)
+      break
+    }
   }
 
-  return text.slice(0, limit)
+  if (windows.length === 0) return text.slice(0, totalLimit)
+
+  const ranges = [{ start: 0, end: headChars }, ...windows].sort((a, b) => a.start - b.start)
+  const merged: Array<{ start: number; end: number }> = []
+  for (const range of ranges) {
+    const last = merged[merged.length - 1]
+    if (!last || range.start > last.end) {
+      merged.push({ ...range })
+    } else {
+      last.end = Math.max(last.end, range.end)
+    }
+  }
+
+  let out = ''
+  for (const range of merged) {
+    out += `${out ? '\n\n[...]\n\n' : ''}${text.slice(range.start, range.end)}`
+    if (out.length >= totalLimit) break
+  }
+  return out.slice(0, totalLimit)
+}
+
+function targetsContext(text: string): string {
+  const limit = 60_000
+  if (text.length <= limit) return text
+  return `${text.slice(0, 40_000)}\n\n[...]\n\n${text.slice(-20_000)}`
 }
 
 function forcedExternalContext(input: ExpandInput): string {
@@ -640,7 +833,7 @@ async function tryForcedExternal(
     const data = await upstream.json() as { choices?: { message?: { content?: unknown } }[] }
     const content = data.choices?.[0]?.message?.content
     if (typeof content === 'string') {
-      parsed = JSON.parse(content.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, ''))
+      parsed = parseJsonLoose(content)
     }
   } catch {
     parsed = null
@@ -739,7 +932,7 @@ async function judgeQuotes(
     const data = await upstream.json() as { choices?: { message?: { content?: unknown } }[] }
     const content = data.choices?.[0]?.message?.content
     if (typeof content !== 'string') return null
-    const parsed = JSON.parse(content.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, ''))
+    const parsed = parseJsonLoose(content)
     const verdicts = parseJudgeOutput(parsed, ids)
     return verdicts.size > 0 ? verdicts : null
   } catch (err) {
@@ -842,11 +1035,61 @@ async function verifyExpansion(
     verification: { ...counters, ...externalCounters },
   })
 
+  const prunePlan = (
+    children: ValidatedChild[],
+    edges: ValidatedOutput['edges'],
+    originalEdges: ValidatedOutput['edges'],
+  ): { children: ValidatedChild[]; edges: ValidatedOutput['edges'] } => {
+    if (input.mode !== 'plan') return { children, edges }
+    // Reattach survivors to their nearest surviving ancestor instead of
+    // deleting the whole subtree when an intermediate node fails verification.
+    const kept = new Set(children.map((c) => c.id))
+    const parentById = new Map<string, string>()
+    const edgeByChild = new Map<string, ValidatedOutput['edges'][number]>()
+    const currentEdgeByChild = new Map<string, ValidatedOutput['edges'][number]>()
+    for (const edge of originalEdges) {
+      if (!parentById.has(edge.from)) parentById.set(edge.from, edge.to)
+      if (!edgeByChild.has(edge.from)) edgeByChild.set(edge.from, edge)
+    }
+    for (const edge of edges) {
+      if (!currentEdgeByChild.has(edge.from)) currentEdgeByChild.set(edge.from, edge)
+    }
+    const rebuilt = children.map((child, index) => {
+      let parent = parentById.get(child.id)
+      let steps = 0
+      while (
+        parent !== undefined &&
+        parent !== input.node.id &&
+        !kept.has(parent) &&
+        steps < 12
+      ) {
+        parent = parentById.get(parent)
+        steps += 1
+      }
+      const to =
+        parent !== undefined && (parent === input.node.id || kept.has(parent))
+          ? parent
+          : input.node.id
+      const base = edgeByChild.get(child.id) ?? currentEdgeByChild.get(child.id)
+      return {
+        id: `${input.node.id}-e${index + 1}`,
+        from: child.id,
+        to,
+        type: base?.type ?? 'requires',
+        warrant: base?.warrant ?? child.whyNeeded,
+        confidence: base?.confidence ?? child.confidence,
+        required: base?.required ?? true,
+      }
+    })
+    return { children, edges: rebuilt }
+  }
+
   if (checked === 0) {
+    const pruned = prunePlan(result.children, result.edges, result.edges)
     const status = result.status === 'structured' || result.status === 'contested'
-      ? (result.children.length > 0 ? result.status : 'insufficient_source')
+      ? (pruned.children.length > 0 ? result.status : 'insufficient_source')
       : result.status
-    return finish(result.children, result.edges, status, {
+    return finish(pruned.children, pruned.edges, status, {
       checked: 0, substringDropped: 0, semanticDropped: 0, partial: 0, unchecked: 0,
     })
   }
@@ -867,12 +1110,21 @@ async function verifyExpansion(
     .filter((c) => keptIds.has(c.id))
     .map((c) => (c.external === true ? c : appliedById.get(c.id)))
     .filter((c): c is ValidatedChild => c !== undefined)
-  const edges = result.edges.filter((e) => keptIds.has(e.from))
+  const edges = result.edges.filter(
+    (e) => keptIds.has(e.from) && (e.to === input.node.id || keptIds.has(e.to)),
+  )
+
+  // In plan mode a dropped node can orphan its descendants. Reattach every
+  // survivor to its nearest surviving ancestor instead of deleting subtrees.
+  const pruned = prunePlan(children, edges, result.edges)
+  const finalChildren = pruned.children
+  const finalEdges = pruned.edges
+
   const status = result.status === 'structured' || result.status === 'contested'
-    ? (children.length > 0 ? result.status : 'insufficient_source')
+    ? (finalChildren.length > 0 ? result.status : 'insufficient_source')
     : result.status
 
-  return finish(children, edges, status, {
+  return finish(finalChildren, finalEdges, status, {
     checked,
     substringDropped,
     semanticDropped: applied.semanticDropped,
@@ -902,7 +1154,52 @@ async function callLlm(
   })
 }
 
+function parseJsonLoose(raw: string): unknown {
+  const cleaned = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')
+  try {
+    return JSON.parse(cleaned)
+  } catch {
+    const start = cleaned.indexOf('{')
+    const end = cleaned.lastIndexOf('}')
+    if (start >= 0 && end > start) {
+      try {
+        return JSON.parse(cleaned.slice(start, end + 1))
+      } catch {
+        return null
+      }
+    }
+    return null
+  }
+}
+
+async function readLlmContent(upstream: Response): Promise<string | null> {
+  try {
+    const data = await upstream.json() as { choices?: { message?: { content?: unknown } }[] }
+    const content = data.choices?.[0]?.message?.content
+    return typeof content === 'string' ? content : null
+  } catch {
+    return null
+  }
+}
+
+function limitedResponse(decision: LimitDeny, headers: Record<string, string>): Response {
+  return Response.json(
+    { ok: false, error: decision.reason },
+    { status: 429, headers: { ...headers, 'Retry-After': String(decision.retryAfter) } },
+  )
+}
+
 async function handleExpand(request: Request, headers: Record<string, string>): Promise<Response> {
+  const gate = limiter.checkRequest('expand', request)
+  if (!gate.ok) return limitedResponse(gate, headers)
+  try {
+    return await expandWithLimits(request, headers)
+  } finally {
+    gate.release()
+  }
+}
+
+async function expandWithLimits(request: Request, headers: Record<string, string>): Promise<Response> {
   const apiKey = Deno.env.get('LLM_API_KEY')
   const baseUrl = Deno.env.get('LLM_BASE_URL')
   const model = Deno.env.get('LLM_MODEL')
@@ -921,7 +1218,7 @@ async function handleExpand(request: Request, headers: Record<string, string>): 
     return Response.json({ ok: false, error: 'invalid_input' }, { status: 400, headers })
   }
 
-  const systemPrompt = buildSystemPrompt(input.maxChildren, input.allowExternal, input.focus)
+  const systemPrompt = buildSystemPrompt(input.mode, input.maxChildren, input.allowExternal, input.focus)
   const userPayload = JSON.stringify({
     target: input.target, node: input.node, lens: input.lens,
     maxChildren: input.maxChildren,
@@ -948,24 +1245,34 @@ async function handleExpand(request: Request, headers: Record<string, string>): 
     return Response.json({ ok: false, error: 'upstream_error' }, { status: 502, headers })
   }
 
-  let content: unknown = null
-  try {
-    const data = await upstream.json() as { choices?: { message?: { content?: unknown } }[] }
-    content = data.choices?.[0]?.message?.content
-  } catch {
-    content = null
-  }
-  if (typeof content !== 'string') {
-    return Response.json({ ok: false, error: 'invalid_json' }, { status: 400, headers })
-  }
+  let content = await readLlmContent(upstream)
+  let parsed = content === null ? null : parseJsonLoose(content)
 
-  let parsed: unknown = null
-  try {
-    parsed = JSON.parse(content.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, ''))
-  } catch {
-    parsed = null
+  // One repair attempt: ask again for a bare JSON object.
+  if (parsed === null) {
+    try {
+      const retry = await callLlm(
+        baseUrl, apiKey, model,
+        `${systemPrompt}\n上一次输出不是合法 JSON。这次只输出一个合法 JSON 对象，不要 Markdown、不要解释。`,
+        userPayload, true, 0,
+      )
+      if (retry.ok) {
+        content = await readLlmContent(retry)
+        parsed = content === null ? null : parseJsonLoose(content)
+      }
+    } catch {
+      // keep parsed = null, handled below
+    }
   }
-  let result = parsed === null ? null : validateModelOutput(parsed, input)
+  let result = parsed === null
+    ? null
+    : input.mode === 'plan'
+      ? validatePlanOutput(parsed, input)
+      : validateModelOutput(parsed, input)
+  // Plan-mode fallback: if the model answered in the children shape, accept it.
+  if (!result && parsed !== null && input.mode === 'plan') {
+    result = validateModelOutput(parsed, input)
+  }
   if (!result) {
     return Response.json({ ok: false, error: 'invalid_json' }, { status: 400, headers })
   }
@@ -1115,6 +1422,16 @@ async function fetchArxivFigures(arxivId: string): Promise<FigureRef[]> {
 }
 
 async function handleFigures(request: Request, headers: Record<string, string>): Promise<Response> {
+  const gate = limiter.checkRequest('figures', request)
+  if (!gate.ok) return limitedResponse(gate, headers)
+  try {
+    return await fetchFiguresResponse(request, headers)
+  } finally {
+    gate.release()
+  }
+}
+
+async function fetchFiguresResponse(request: Request, headers: Record<string, string>): Promise<Response> {
   let body: Record<string, unknown> | null = null
   try {
     const text = await request.text()
@@ -1257,6 +1574,16 @@ function validateTargetsOutput(raw: unknown): TargetsOutput | null {
 }
 
 async function handleTargets(request: Request, headers: Record<string, string>): Promise<Response> {
+  const gate = limiter.checkRequest('targets', request)
+  if (!gate.ok) return limitedResponse(gate, headers)
+  try {
+    return await extractTargetsResponse(request, headers)
+  } finally {
+    gate.release()
+  }
+}
+
+async function extractTargetsResponse(request: Request, headers: Record<string, string>): Promise<Response> {
   const apiKey = Deno.env.get('LLM_API_KEY')
   const baseUrl = Deno.env.get('LLM_BASE_URL')
   const model = Deno.env.get('LLM_MODEL')
@@ -1283,9 +1610,9 @@ async function handleTargets(request: Request, headers: Record<string, string>):
   const systemPrompt = buildTargetsSystemPrompt()
   let upstream: Response
   try {
-    upstream = await callLlm(baseUrl, apiKey, model, systemPrompt, JSON.stringify({ paperText }), true)
+    upstream = await callLlm(baseUrl, apiKey, model, systemPrompt, JSON.stringify({ paperText: targetsContext(paperText) }), true)
     if (upstream.status === 400 || upstream.status === 404 || upstream.status === 422) {
-      upstream = await callLlm(baseUrl, apiKey, model, systemPrompt, JSON.stringify({ paperText }), false)
+      upstream = await callLlm(baseUrl, apiKey, model, systemPrompt, JSON.stringify({ paperText: targetsContext(paperText) }), false)
     }
   } catch (err) {
     console.error('targets_fetch_failed', err instanceof Error ? err.name : 'unknown')
@@ -1296,15 +1623,22 @@ async function handleTargets(request: Request, headers: Record<string, string>):
     return Response.json({ ok: false, error: 'upstream_error' }, { status: 502, headers })
   }
 
-  let parsed: unknown = null
-  try {
-    const data = await upstream.json() as { choices?: { message?: { content?: unknown } }[] }
-    const content = data.choices?.[0]?.message?.content
-    if (typeof content === 'string') {
-      parsed = JSON.parse(content.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, ''))
+  let content = await readLlmContent(upstream)
+  let parsed = content === null ? null : parseJsonLoose(content)
+  if (parsed === null) {
+    try {
+      const retry = await callLlm(
+        baseUrl, apiKey, model,
+        `${systemPrompt}\n上一次输出不是合法 JSON。这次只输出一个合法 JSON 对象，不要 Markdown、不要解释。`,
+        JSON.stringify({ paperText: targetsContext(paperText) }), true, 0,
+      )
+      if (retry.ok) {
+        content = await readLlmContent(retry)
+        parsed = content === null ? null : parseJsonLoose(content)
+      }
+    } catch {
+      // keep parsed = null
     }
-  } catch {
-    parsed = null
   }
   const result = parsed === null ? null : validateTargetsOutput(parsed)
   if (!result) {
