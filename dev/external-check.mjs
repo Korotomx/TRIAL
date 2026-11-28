@@ -22,6 +22,7 @@ let forcedOutput = null
 let forcedShouldFail = false
 let normalCalls = 0
 let forcedCalls = 0
+let frameCalls = 0
 let lastForcedBody = null
 let judgeIds = []
 const linkMethods = new Map()
@@ -36,6 +37,10 @@ globalThis.fetch = async (url, init = {}) => {
       return jsonResponse({
         items: judgeIds.map((id) => ({ id, support: 'yes', reason: '直接支撑' })),
       })
+    }
+    if (systemPrompt.includes('理解框架')) {
+      frameCalls += 1
+      return jsonResponse({ children: [], edges: [] })
     }
     if (systemPrompt.includes('外部知识补全器')) {
       forcedCalls += 1

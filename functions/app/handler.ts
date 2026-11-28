@@ -40,6 +40,7 @@ const MAX_BODY_CHARS = 900_000
 const MAX_PAPER_CHARS = 400_000
 const MAX_FIELD_CHARS = 1_000
 const UPSTREAM_TIMEOUT_MS = 60_000
+const JUDGE_TIMEOUT_MS = 20_000
 
 const EXTERNAL_KINDS = ['paper', 'blog', 'textbook', 'docs'] as const
 const EXTERNAL_TRUSTS = ['high', 'medium', 'low'] as const
@@ -251,6 +252,22 @@ function buildSystemPrompt(
     rules.push('23. 本次禁止输出 external 子节点（allowExternal=false），任何 external 都会被丢弃。')
   }
   return rules.join('\n')
+}
+
+function buildFramePrompt(): string {
+  return [
+    '你在为一个无法继续做「先修分解」的知识点补一个理解框架。',
+    '只输出一个 JSON 对象，不要任何其他文字：{"children":[...],"edges":[...]}',
+    '固定输出 3 个节点，依次回答：是什么、为什么（价值）、怎么实现/怎么运作。',
+    '原文节点格式：{"title":"...","type":"definition","oneLine":"...","whyNeeded":"...","source":{"section":"...","quote":"..."},"confidence":0.8}',
+    '外部节点格式：{"external":true,"source":null,"title":"...","type":"concept","oneLine":"...","whyNeeded":"...","sourceNote":"领域：概念","externalSources":[],"confidence":0.7}',
+    '规则：',
+    '1. 第 1 个是「是什么」（defines），第 2 个是「为什么/价值」（supports），第 3 个是「怎么实现/运作」（derives），一个都不能少。',
+    '2. 这不是先修分解：edges 的 required 一律 false，type 只能是 defines/supports/derives，禁止 requires；warrant 必须写明「解释框架，不是必要条件」。',
+    '3. oneLine 写它在三个问题里承担什么；whyNeeded 写缺了它哪块理解会断；各不超过 60 字。',
+    '4. 有逐字引文就带 source.quote；没有就用 external 格式、sourceNote 写领域/概念，绝不编造。',
+    '5. 语言中文，术语保留英文原词。',
+  ].join('\n')
 }
 
 function buildForcedExternalPrompt(maxChildren: number): string {
@@ -798,6 +815,86 @@ function forcedExternalContext(input: ExpandInput): string {
   return text.slice(0, limit)
 }
 
+function validateFrameOutput(
+  raw: unknown,
+  input: ExpandInput,
+): { children: ValidatedChild[]; edges: ValidatedOutput['edges'] } | null {
+  if (typeof raw !== 'object' || raw === null) return null
+  const o = raw as Record<string, unknown>
+  if (!Array.isArray(o.children)) return null
+  const kinds = ['defines', 'supports', 'derives'] as const
+  const labels = ['是什么', '为什么', '怎么实现'] as const
+  const children: ValidatedChild[] = []
+  for (const rawChild of o.children.slice(0, 3)) {
+    if (typeof rawChild !== 'object' || rawChild === null) continue
+    const c = rawChild as Record<string, unknown>
+    if (c.external === true) {
+      if (!input.allowExternal) continue
+      const external = validateExternalChild(c)
+      if (!external) continue
+      children.push({
+        ...external.child,
+        external: true,
+        id: `${input.node.id}-f${children.length + 1}`,
+        modelIndex: children.length + 1,
+      })
+    } else {
+      const original = validateChild(c, input)
+      if (!original) continue
+      children.push({
+        ...original,
+        external: false,
+        id: `${input.node.id}-f${children.length + 1}`,
+        modelIndex: children.length + 1,
+      })
+    }
+  }
+  if (children.length === 0) return null
+  const edges = children.map((child, index) => ({
+    id: `${input.node.id}-fe${index + 1}`,
+    from: child.id,
+    to: input.node.id,
+    type: kinds[Math.min(index, kinds.length - 1)],
+    warrant: `解释框架：说明「${input.node.title}」的${labels[Math.min(index, labels.length - 1)]}，不是必要条件`,
+    confidence: Math.max(0.5, child.confidence),
+    required: false,
+  }))
+  return { children, edges }
+}
+
+async function tryFrame(
+  input: ExpandInput,
+  baseUrl: string, apiKey: string, model: string,
+): Promise<{ children: ValidatedChild[]; edges: ValidatedOutput['edges'] } | null> {
+  const systemPrompt = buildFramePrompt()
+  const userPayload = JSON.stringify({
+    target: input.target,
+    node: input.node,
+    lens: input.lens,
+    allowExternal: input.allowExternal,
+    paperText: forcedExternalContext(input).slice(0, 4_000),
+  })
+
+  let upstream: Response
+  try {
+    upstream = await callLlm(baseUrl, apiKey, model, systemPrompt, userPayload, true, 0.3)
+    if (upstream.status === 400 || upstream.status === 404 || upstream.status === 422) {
+      upstream = await callLlm(baseUrl, apiKey, model, systemPrompt, userPayload, false, 0.3)
+    }
+  } catch (err) {
+    console.error('frame_fetch_failed', err instanceof Error ? err.name : 'unknown')
+    return null
+  }
+  if (!upstream.ok) {
+    console.error('frame_http_status', upstream.status)
+    return null
+  }
+  const content = await readLlmContent(upstream)
+  const parsed = content === null ? null : parseJsonLoose(content)
+  if (parsed === null) return null
+  return validateFrameOutput(parsed, input)
+}
+
 async function tryForcedExternal(
   input: ExpandInput,
   baseUrl: string, apiKey: string, model: string,
@@ -920,10 +1017,11 @@ async function judgeQuotes(
     id: c.id, oneLine: c.oneLine, quote: c.source.quote,
   })))
 
+  const judgeModel = Deno.env.get('LLM_JUDGE_MODEL')?.trim() || model
   try {
-    let upstream = await callLlm(baseUrl, apiKey, model, systemPrompt, payload, true, 0)
+    let upstream = await callLlm(baseUrl, apiKey, judgeModel, systemPrompt, payload, true, 0, JUDGE_TIMEOUT_MS)
     if (upstream.status === 400 || upstream.status === 404 || upstream.status === 422) {
-      upstream = await callLlm(baseUrl, apiKey, model, systemPrompt, payload, false, 0)
+      upstream = await callLlm(baseUrl, apiKey, judgeModel, systemPrompt, payload, false, 0, JUDGE_TIMEOUT_MS)
     }
     if (!upstream.ok) {
       console.error('verify_http_status', upstream.status)
@@ -1136,6 +1234,7 @@ async function verifyExpansion(
 async function callLlm(
   baseUrl: string, apiKey: string, model: string,
   systemPrompt: string, userPayload: string, useJsonMode: boolean, temperature = 0.2,
+  timeoutMs = UPSTREAM_TIMEOUT_MS,
 ): Promise<Response> {
   const body: Record<string, unknown> = {
     model,
@@ -1150,7 +1249,7 @@ async function callLlm(
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+    signal: AbortSignal.timeout(timeoutMs),
   })
 }
 
@@ -1279,6 +1378,19 @@ async function expandWithLimits(request: Request, headers: Record<string, string
 
   let externalOnly = false
   let externalFallback: 'empty' | undefined
+
+  // No prerequisite split: grow an explanation frame (what / why / how)
+  // before falling back to a single external example.
+  if (
+    result.children.length === 0 &&
+    DEAD_END_EXTERNAL_STATUSES.has(result.status)
+  ) {
+    const frame = await tryFrame(input, baseUrl, apiKey, model)
+    if (frame) {
+      result = { ...result, children: frame.children, edges: frame.edges }
+    }
+  }
+
   if (shouldForceExternal(input, result)) {
     const forced = await tryForcedExternal(input, baseUrl, apiKey, model)
     if (forced.result) {
@@ -1567,8 +1679,14 @@ function validateTargetsOutput(raw: unknown): TargetsOutput | null {
       if (alt >= 0) recommended = alt
     }
   }
-  if (recommended < 0) {
-    return { candidates, recommended: -1, note: NO_DECOMPOSABLE_NOTE }
+  if (recommended < 0 && candidates.length > 0) {
+    // Still let the user proceed: pick the most confident candidate and rely on
+    // the explanation-frame fallback to grow the graph.
+    recommended = candidates.reduce(
+      (best, c, i) => (c.confidence > candidates[best].confidence ? i : best),
+      0,
+    )
+    return { candidates, recommended, note: NO_DECOMPOSABLE_NOTE }
   }
   return { candidates, recommended }
 }

@@ -36,3 +36,9 @@ curl -sS -X POST https://prereq-graph-za77za4aexl.qoder.zone/functions/v1/app/ex
 - 每次重新发布后，如果 URL 变化，更新本表。
 - 作品帖最终使用最新链接；帖子提交后仍可修改。
 - Qoder Sites 会注入不可去除的 AI 内容标识（页面右下角），属正常现象。
+
+## Secrets（Qoder Sites Functions）
+
+- `LLM_API_KEY` / `LLM_BASE_URL` / `LLM_MODEL`：必需。
+- `LLM_JUDGE_MODEL`：可选。引文语义核验单独用的模型（建议用更快的），缺省回退 `LLM_MODEL`。
+- `RATE_LIMIT_BYPASS`：可选。配置后，请求头 `x-internal-key` 与之相等时跳过限流（仅用于自测/演示）。
