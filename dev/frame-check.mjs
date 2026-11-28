@@ -50,6 +50,15 @@ const FRAME = {
 }
 
 const ATOMIC = { status: 'atomic_fact', children: [], edges: [], stopReason: '单一事实' }
+const STRUCTURED = {
+  status: 'structured',
+  children: [{
+    title: '子层结构', type: 'concept', oneLine: 'encoder 由相同子层堆叠', whyNeeded: '理解层才能理解整体',
+    source: { section: '3.1', quote: QUOTE }, confidence: 0.8,
+  }],
+  edges: [{ from: 'child-1', to: 'goal', type: 'requires', warrant: '层结构是载体', confidence: 0.8, required: true }],
+}
+let normalOutput = ATOMIC
 
 let frameCalls = 0
 let judgeModel = null
@@ -66,7 +75,7 @@ globalThis.fetch = async (_url, init) => {
     const items = JSON.parse(body.messages[1].content).items ?? []
     return jsonResponse({ items: items.map((i) => ({ id: i.id, support: 'yes', reason: '直接支撑' })) })
   }
-  return jsonResponse(ATOMIC)
+  return jsonResponse(normalOutput)
 }
 
 function jsonResponse(payload) {
@@ -98,6 +107,21 @@ assert.deepEqual(
 )
 assert.ok(data.edges.every((e) => e.required === false), 'frame edges are not required')
 assert.ok(data.edges.every((e) => e.to === 'goal'))
+assert.equal(frameCalls, 1, 'frame originals skip the judge call')
+
+// Judge model env applies to ordinary expansions.
+normalOutput = STRUCTURED
+judgeModel = null
+const structured = await handler(new Request('https://x.qoder.zone/functions/v1/app/expand', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({
+    target: parent.title,
+    node: { ...parent, status: 'structured' },
+    lens: 'concept', maxChildren: 3, paperText,
+  }),
+}))
+assert.equal(structured.status, 200)
 assert.equal(judgeModel, 'judge-model', 'judge uses LLM_JUDGE_MODEL')
 
 // Recommended index is never -1 when candidates exist.

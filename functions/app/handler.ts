@@ -332,6 +332,8 @@ interface ValidatedChildBase {
   micro?: MicroData
   /** plan 模式下模型标注的主线节点 */
   main?: boolean
+  /** 解释框架节点（是什么/为什么/怎么实现），不按必要条件核验 */
+  frame?: boolean
 }
 
 const MICRO_TYPES = new Set(['concept', 'skill', 'definition', 'evidence'])
@@ -835,18 +837,43 @@ function validateFrameOutput(
       children.push({
         ...external.child,
         external: true,
+        frame: true,
         id: `${input.node.id}-f${children.length + 1}`,
         modelIndex: children.length + 1,
       })
     } else {
       const original = validateChild(c, input)
       if (!original) continue
-      children.push({
-        ...original,
-        external: false,
-        id: `${input.node.id}-f${children.length + 1}`,
-        modelIndex: children.length + 1,
-      })
+      if (!isVerbatimQuote(original.source.quote, input.paperText)) {
+        // The quote cannot back this frame node; keep the explanation as
+        // clearly-labelled external knowledge instead of dropping it.
+        if (!input.allowExternal) continue
+        children.push({
+          title: original.title,
+          type: original.type,
+          oneLine: original.oneLine,
+          whyNeeded: original.whyNeeded,
+          confidence: original.confidence,
+          external: true,
+          frame: true,
+          source: null,
+          sourceNote: `外部知识：${original.title}`.slice(0, 200),
+          externalSources: [],
+          verified: false,
+          support: 'unchecked',
+          id: `${input.node.id}-f${children.length + 1}`,
+          modelIndex: children.length + 1,
+        })
+      } else {
+        children.push({
+          ...original,
+          external: false,
+          frame: true,
+          source: original.source,
+          id: `${input.node.id}-f${children.length + 1}`,
+          modelIndex: children.length + 1,
+        })
+      }
     }
   }
   if (children.length === 0) return null
@@ -1115,7 +1142,10 @@ async function verifyExpansion(
     externalRefs: externals.reduce((n, c) => n + c.externalSources.length, 0),
     externalDropped: result.externalDropped,
   }
-  const originals = result.children.filter((c): c is ValidatedOriginal => c.external !== true)
+  const frameChildren = result.children.filter((c) => c.frame === true)
+  const originals = result.children.filter(
+    (c): c is ValidatedOriginal => c.external !== true && c.frame !== true,
+  )
   const checked = originals.length
   const finish = (
     children: ValidatedChild[],
@@ -1203,10 +1233,11 @@ async function verifyExpansion(
   const keptIds = new Set<string>([
     ...applied.children.map((c) => c.id),
     ...externals.map((c) => c.id),
+    ...frameChildren.map((c) => c.id),
   ])
   const children = result.children
     .filter((c) => keptIds.has(c.id))
-    .map((c) => (c.external === true ? c : appliedById.get(c.id)))
+    .map((c) => (c.external === true || c.frame === true ? c : appliedById.get(c.id)))
     .filter((c): c is ValidatedChild => c !== undefined)
   const edges = result.edges.filter(
     (e) => keptIds.has(e.from) && (e.to === input.node.id || keptIds.has(e.to)),
