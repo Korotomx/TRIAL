@@ -16,7 +16,7 @@
 
 ## 上一版与回滚
 
-- 上一版：v0.1 Prereq 静态图，deployment `01a1fe63-29a4-752b-bfa3-d61136ac7ee2`，release `01a1fe63-430a-737f-9daa-27171799d69a`
+- 上一版：v0.1 静态图，deployment `01a1fe63-29a4-752b-bfa3-d61136ac7ee2`，release `01a1fe63-430a-737f-9daa-27171799d69a`
 - 回滚：在 Qoder Sites 的发布历史里选择上一版 release 重新发布；或切回对应 commit 后重新构建发布
 
 ## expand 冒烟测试（P7.5 起需要 paperText）
