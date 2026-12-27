@@ -105,6 +105,8 @@ assert.deepEqual(
   ['defines', 'derives', 'supports'],
   'frame edges use explanatory types',
 )
+assert.deepEqual(data.children.map(c => c.frameSlot), ['defines', 'supports', 'derives'])
+assert.ok(data.edges.every(e => e.frame && data.children.find(c => c.id === e.from).frameSlot === e.type))
 assert.ok(data.edges.every((e) => e.required === false), 'frame edges are not required')
 assert.ok(data.edges.every((e) => e.to === 'goal'))
 assert.equal(frameCalls, 1, 'frame originals skip the judge call')
@@ -147,7 +149,7 @@ const targets = await handler(new Request('https://x.qoder.zone/functions/v1/app
 const targetData = await targets.json()
 assert.equal(targets.status, 200)
 assert.equal(targetData.recommended, 1, 'falls back to the most confident candidate')
-assert.ok(typeof targetData.note === 'string' && targetData.note.length > 0)
+assert.match(targetData.note, /继续.*解释/)
 
 globalThis.fetch = originalFetch
 console.log('frame: all checks passed')

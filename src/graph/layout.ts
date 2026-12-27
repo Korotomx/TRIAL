@@ -25,11 +25,9 @@ export type GraphNodeFlow = Node<
     derived?: boolean
     directKnown?: boolean
     chainHighlight?: boolean
-    canFetchExpand?: boolean
     expanding?: boolean
     onFetchExpand?: () => void
     onOpenEvidence?: () => void
-    canExplainExternal?: boolean
     onExplainExternal?: () => void
     figures?: FigureRef[]
     showMicroOverlay?: boolean

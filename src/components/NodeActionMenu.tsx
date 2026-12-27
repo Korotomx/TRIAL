@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, type ReactNode } from 'react'
+import type { Actions } from '../state/availableActions'
 import type { GraphNode, NodeType } from '../types/graph'
 
 const typeLabels: Record<NodeType, string> = {
@@ -18,11 +19,10 @@ interface NodeActionMenuProps {
   node: GraphNode
   x: number
   y: number
-  canExpand: boolean
-  canExplain: boolean
-  hasEvidence: boolean
-  expanding: boolean
-  live: boolean
+  actions: Actions
+  masteryButtons: ReactNode
+  focus: string
+  setFocus: (value: string) => void
   onExpand: () => void
   onExplain: () => void
   onEvidence: () => void
@@ -34,29 +34,17 @@ export default function NodeActionMenu({
   node,
   x,
   y,
-  canExpand,
-  canExplain,
-  hasEvidence,
-  expanding,
-  live,
+  actions,
+  masteryButtons,
+  focus,
+  setFocus,
   onExpand,
   onExplain,
   onEvidence,
   onTargetExpand,
   onClose,
 }: NodeActionMenuProps) {
-  const [focus, setFocus] = useState('')
-  const expandHint = !live
-    ? null
-    : canExpand
-      ? null
-      : node.external
-        ? 'External node: no source-based expansion.'
-        : node.childrenLoaded
-          ? 'Already expanded — target a question below.'
-          : node.status !== 'structured'
-            ? 'Leaf or dead-end — try targeting a question.'
-            : null
+  const { canExpand, canExplain, canFocus, hasEvidence, expanding, live, hint: expandHint } = actions
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -74,7 +62,7 @@ export default function NodeActionMenu({
     >
       <div
         className="panel absolute w-[320px] border-ink-600 bg-ink-900 p-0 shadow-2xl"
-        style={{ left: x, top: y }}
+        style={{ left: x, top: y, maxHeight: `calc(100% - ${y + 8}px)`, overflowY: 'auto' }}
         onPointerDown={(e) => e.stopPropagation()}
         role="dialog"
         aria-label={`Actions for ${node.title}`}
@@ -109,7 +97,7 @@ export default function NodeActionMenu({
         <div className="flex flex-col gap-2 p-3">
           <button
             type="button"
-            disabled={!live || !canExpand || expanding}
+            disabled={!canExpand}
             onClick={onExpand}
             className="btn btn-primary h-9 w-full justify-between px-3"
           >
@@ -125,7 +113,6 @@ export default function NodeActionMenu({
             {canExplain && (
               <button
                 type="button"
-                disabled={!live || expanding}
                 onClick={onExplain}
                 className="btn btn-secondary h-8 flex-1"
               >
@@ -143,6 +130,7 @@ export default function NodeActionMenu({
             )}
           </div>
 
+          {masteryButtons}
           <div className="mt-1 border-t border-ink-800 pt-3">
             <label
               className="field-label"
@@ -154,7 +142,7 @@ export default function NodeActionMenu({
               onSubmit={(e) => {
                 e.preventDefault()
                 const value = focus.trim()
-                if (value) onTargetExpand(value)
+                if (canFocus && value) onTargetExpand(value)
               }}
               className="flex gap-2"
             >
@@ -168,7 +156,7 @@ export default function NodeActionMenu({
               />
               <button
                 type="submit"
-                disabled={!live || focus.trim().length === 0 || expanding}
+                disabled={!canFocus || !focus.trim()}
                 className="btn btn-secondary h-9 shrink-0 px-2.5"
               >
                 {expanding ? '…' : 'Go'}

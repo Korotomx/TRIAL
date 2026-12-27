@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { isExpandResponse } from '../src/lib/api.ts'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
@@ -87,6 +88,8 @@ const data = await response.json()
 
 assert.equal(response.status, 200)
 assert.equal(data.ok, true)
+assert.ok(isExpandResponse(data, { node: parent, maxChildren: 3 }))
+assert.equal(isExpandResponse(data, { node: { id: 'wrong' }, maxChildren: 3 }), false)
 assert.equal(data.status, 'structured')
 assert.equal(judgeCalls, 1)
 assert.equal(data.children.length, 1, 'only the verified child survives')
@@ -97,7 +100,7 @@ assert.equal(data.edges.length, 1)
 assert.equal(data.edges[0].from, 'layer-c1')
 assert.deepEqual(data.verification, {
   checked: 3, substringDropped: 1, semanticDropped: 1, partial: 0, unchecked: 0,
-  external: 0, externalRefs: 0, externalDropped: 0,
+  external: 0, externalRefs: 0, externalDropped: 0, droppedExternalNodes: 0, droppedRefs: 0, budgetSkipped: 0,
 })
 
 // Missing paperText is rejected.

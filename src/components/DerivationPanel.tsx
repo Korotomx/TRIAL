@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { GraphData, GraphEdge, GraphNode } from '../types/graph'
 import type { MasteryState } from '../graph/visibility'
 import {
+  canToggleStep,
   getFinalChain,
   getSteps,
   isParentEligible,
@@ -18,6 +19,7 @@ interface DerivationPanelProps {
   focusEdgeId: string | null
   onToggleCheck: (edgeId: string) => void
   onToggleContradiction: (edgeId: string) => void
+  onRecover: (id: string) => void
   onChildUnknown: (nodeId: string) => void
   onFocusStep: (edgeId: string | null) => void
 }
@@ -36,6 +38,7 @@ export default function DerivationPanel({
   onToggleCheck,
   onToggleContradiction,
   onChildUnknown,
+  onRecover,
   onFocusStep,
 }: DerivationPanelProps) {
   const [activeId, setActiveId] = useState<string | null>(null)
@@ -49,22 +52,22 @@ export default function DerivationPanel({
   const goal = graph.nodes.find((n) => n.type === 'goal')
   const goalDerived = goal ? derived[goal.id] === true : false
   const derivedCount = graph.nodes.filter((n) => derived[n.id] === true).length
-  const activeParent =
-    !goalDerived && activeId ? byId.get(activeId) : undefined
-
+  const activeParent = activeId ? byId.get(activeId) : undefined
   useEffect(() => {
-    if (goalDerived) setActiveId(null)
-  }, [goalDerived])
+    if (!activeParent) setActiveId(null)
+  }, [activeParent])
 
-  const eligible = graph.nodes.flatMap((node) => {
-    if (derived[node.id]) return []
-    const info = isParentEligible(graph, node.id, mastery, derived)
-    return info.eligible ? [{ node, info }] : []
-  })
-  const pending = graph.nodes.flatMap((node) => {
-    if (derived[node.id]) return []
-    const info = isParentEligible(graph, node.id, mastery, derived)
-    return info.reason === 'missing_prereqs' ? [{ node, info }] : []
+  const parents = graph.nodes.map(node => ({
+    node, info: isParentEligible(graph, node.id, mastery, derived),
+  }))
+  const eligible = parents.filter(({ node, info }) => info.eligible && mastery[node.id] !== 'known')
+  const pending = parents.filter(({ node, info }) =>
+    info.reason === 'missing_prereqs' && mastery[node.id] !== 'known')
+  const review = graph.nodes.filter(node => {
+    const steps = getSteps(graph, node.id)
+    return steps.contradictions.length || derived[node.id] ||
+      ((mastery[node.id] === 'known' || mastery[node.id] === 'learning') &&
+        (steps.requiredSteps.length || steps.supportSteps.length))
   })
   const unacked = graph.edges.filter(
     (e) => e.type === 'contradicts' && contradictionAcks[e.id] !== true,
@@ -79,7 +82,7 @@ export default function DerivationPanel({
     onFocusStep(edge.id)
   }
 
-  const renderSteps = (edges: GraphEdge[], parentDerived: boolean) => (
+  const renderSteps = (edges: GraphEdge[]) => (
     <ul className="mt-1.5 space-y-1.5">
       {edges.map((edge) => {
         const child = byId.get(edge.from)
@@ -100,7 +103,7 @@ export default function DerivationPanel({
               <input
                 type="checkbox"
                 checked={checked}
-                disabled={!known || parentDerived}
+                disabled={!canToggleStep(edge, mastery, edgeChecks)}
                 onChange={() => onToggleCheck(edge.id)}
                 className="mt-0.5 h-4 w-4 shrink-0 accent-accent-500"
                 aria-label={`Confirm prerequisite ${child?.title ?? edge.from}`}
@@ -123,14 +126,15 @@ export default function DerivationPanel({
               )}
               <button
                 type="button"
-                disabled={!known}
+                disabled={!known && !skipped}
                 onClick={(e) => {
                   e.stopPropagation()
-                  onChildUnknown(edge.from)
+                  if (skipped) onRecover(edge.from)
+                  else onChildUnknown(edge.from)
                 }}
                 className="btn h-7 rounded-full border-ink-600 px-2 text-[10px] leading-4 text-mist-300 hover:text-mist-100 disabled:opacity-40"
               >
-                Not clear
+                {skipped ? 'Recover' : 'Not clear'}
               </button>
             </div>
           </li>
@@ -175,6 +179,16 @@ export default function DerivationPanel({
         <p className="mt-1 text-[11px] leading-4 text-mist-500">
 Child → parent. Required and supports are all checked before the parent is derived.
         </p>
+        {mastery[activeParent.id] === 'learning' && (
+          <button type="button" className="btn btn-secondary" onClick={() => onRecover(activeParent.id)}>
+            Stop learning and recheck proof
+          </button>
+        )}
+        {mastery[activeParent.id] === 'skip' && (
+          <button type="button" className="btn btn-secondary" onClick={() => onRecover(activeParent.id)}>
+            Recover skipped node
+          </button>
+        )}
         {parentDerived ? (
           <p className="mt-2 rounded-lg border border-success-400/40 bg-success-400/10 p-2.5 text-sm text-success-400">
 Derived
@@ -195,7 +209,7 @@ Required prerequisites · {steps.requiredSteps.length}
           {steps.requiredSteps.length === 0 ? (
             <p className="mt-1 text-xs text-mist-500">—</p>
           ) : (
-            renderSteps(steps.requiredSteps, parentDerived)
+            renderSteps(steps.requiredSteps)
           )}
         </section>
 
@@ -206,7 +220,7 @@ Supporting evidence · {steps.supportSteps.length}
           {steps.supportSteps.length === 0 ? (
             <p className="mt-1 text-xs text-mist-500">—</p>
           ) : (
-            renderSteps(steps.supportSteps, parentDerived)
+            renderSteps(steps.supportSteps)
           )}
         </section>
 
@@ -334,7 +348,19 @@ Mark the bottom nodes as understood, then derive upward.
         </section>
       )}
 
-      {!goalDerived && pending.length > 0 && (
+      {review.length > 0 && (
+        <section className="mt-4">
+          <h3 className="text-[11px] font-medium text-mist-500">Review steps and contradictions</h3>
+          {review.map(node => (
+            <button type="button" key={node.id} onClick={() => setActiveId(node.id)}
+              className="mt-1 w-full rounded-lg border border-ink-700 p-2 text-left text-xs text-mist-100">
+              {node.title} · {derived[node.id] ? 'Derived' : mastery[node.id]}
+            </button>
+          ))}
+        </section>
+      )}
+
+      {pending.length > 0 && (
         <section className="mt-4">
           <h3 className="text-[11px] font-medium text-mist-500">Still missing</h3>
           <ul className="mt-1.5 space-y-1">
@@ -343,7 +369,8 @@ Mark the bottom nodes as understood, then derive upward.
                 key={node.id}
                 className="rounded-lg border border-ink-800 bg-ink-900/40 p-2"
               >
-                <p className="break-words text-xs text-mist-300">{node.title}</p>
+                <button type="button" onClick={() => setActiveId(node.id)}
+                  className="break-words text-left text-xs text-mist-300 underline">{node.title}</button>
                 <p className="mt-0.5 break-words text-[10px] leading-4 text-mist-500">
 Missing: {missingLabel(info.missing)}
                 </p>

@@ -6,7 +6,12 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "typecheck": "tsc -b",
+    "check": "node -e \"const {spawnSync} = require('node:child_process'); for (const name of 'controller derivation evidence-budget examples export external figures file-text frame frontier graph-safety integration layout learning-state micro persistence plan rate-limit states targets verify workspace-wire'.split(' ')) { const run = spawnSync(process.execPath, ['dev/' + name + '-check.mjs'], {stdio:'inherit'}); if (run.status !== 0) { console.error(name, run.error || run.signal || run.status); process.exitCode = 1 } }\"",
     "preview": "vite preview",
+    "check:controller": "node dev/controller-check.mjs",
+    "check:learning-state": "node dev/learning-state-check.mjs",
+    "check:evidence-budget": "node dev/evidence-budget-check.mjs",
     "check:verify": "node dev/verify-check.mjs",
     "check:expand": "node dev/integration-check.mjs",
     "check:states": "node dev/states-check.mjs",
@@ -20,7 +25,7 @@
     "check:figures": "node dev/figures-check.mjs",
     "check:micro": "node dev/micro-check.mjs",
     "smoke:live": "node dev/live-smoke.mjs",
-    "check:swarm": "node dev/swarm-check.mjs",
+    "check:ui": "node dev/ui-check.mjs",
     "check:plan": "node dev/plan-check.mjs",
     "check:rate": "node dev/rate-limit-check.mjs",
     "check:frame": "node dev/frame-check.mjs"
@@ -44,5 +49,8 @@
     "tailwindcss": "^4.1.17",
     "typescript": "~5.9.3",
     "vite": "^7.2.4"
+  },
+  "engines": {
+    "node": ">=22.18"
   }
 }

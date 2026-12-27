@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import {
   deriveReadyParents,
   getFinalChain,
+  expansionState,
   getIncoming,
   getSteps,
   isParentComplete,
@@ -125,6 +126,18 @@ const skipped = isParentEligible(
 assert.equal(skipped.eligible, false, 'skip blocks parent')
 assert.deepEqual(skipped.skipped.map((n) => n.id), ['a'])
 
+// Optional supports remain ordinary steps except for frames and insufficient sources.
+for (const [status, frame] of [['structured', true], ['insufficient_source', false]]) {
+  const variant = {
+    ...graph,
+    nodes: nodes.map(n => n.id === 'goal' ? { ...n, status } : n),
+    edges: edges.map(e => e.id === 'ec' ? { ...e, frame } : e),
+  }
+  assert.deepEqual(getSteps(variant, 'goal').supportSteps, [])
+  assert.equal(isParentComplete(variant, 'goal', { ea: true, eb: true }), true)
+  assert.equal(isParentEligible(variant, 'goal', { ...baseMastery, c: 'unknown' }).eligible, true)
+}
+
 const derivedGoal = isParentEligible(graph, 'goal', baseMastery, { goal: true })
 assert.equal(derivedGoal.eligible, false, 'derived parent is not offered')
 assert.equal(derivedGoal.reason, 'derived')
@@ -162,12 +175,20 @@ const ready = deriveReadyParents(graph, baseMastery, {}, allChecks)
 assert.equal(ready.derived.goal, true, 'ready parent auto-derives')
 assert.equal(ready.mastery.goal, 'known')
 
-const chain = getFinalChain(graph, {
-  goal: true,
-  a: true,
-  b: true,
-  c: true,
-})
+// Atomic leaves are direct marks. Only the parent has proof steps.
+const manual = deriveReadyParents(graph, masteryKnown, {}, allChecks)
+assert.ok(!manual.derived.goal, 'a manual mark never changes source')
+const plan = { ...graph, nodes: nodes.map(n => ({ ...n, childrenLoaded: false })) }
+assert.equal(deriveReadyParents(plan, baseMastery, {}, allChecks).derived.goal, true)
+assert.equal(isParentEligible(graph, 'goal', { ...baseMastery, goal: 'skip' }).eligible, false)
+assert.equal(expansionState(plan, plan.nodes[0]), 'partial')
+assert.equal(expansionState(graph, nodes[0]), 'expanded')
+assert.equal(expansionState(plan, plan.nodes[2]), 'unattempted')
+assert.equal(expansionState(graph, { ...nodes[0], frame: true }), 'explanation')
+assert.equal(expansionState({ ...graph, edges: [] }, nodes[0]), 'empty')
+assert.equal(isParentEligible({ ...plan, edges: [] }, 'goal', baseMastery).reason, 'not_loaded')
+assert.equal(isParentEligible({ ...graph, edges: [] }, 'goal', baseMastery).reason, 'no_steps')
+const chain = getFinalChain(graph, ready.derived)
 assert.equal(chain.nodes[chain.nodes.length - 1].id, 'goal', 'goal is last (leaf → goal)')
 for (const id of ['a', 'b', 'c']) {
   const nodeIndex = chain.nodes.findIndex((n) => n.id === id)
@@ -205,7 +226,7 @@ assert.deepEqual(
 const md = buildLearningPlanMarkdown(
   graph,
   { ...baseMastery, d: 'known', goal: 'known' },
-  { a: true, b: true, c: true, goal: true },
+  ready.derived,
   allChecks,
   {},
 )
@@ -220,7 +241,7 @@ assert.ok(md.includes('- D'), 'direct-known node listed')
 const acked = buildLearningPlanMarkdown(
   graph,
   { ...baseMastery, d: 'known', goal: 'known' },
-  { a: true, b: true, c: true, goal: true },
+  ready.derived,
   allChecks,
   { ed: true },
 )

@@ -6,7 +6,15 @@ import { dirname, join } from 'node:path'
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const paperText = readFileSync(join(root, 'PAPER_TEXT.md'), 'utf8')
 
-globalThis.Deno = { env: { get: () => 'test-key' } }
+const env = {
+  LLM_API_KEY: 'test-key',
+  LLM_BASE_URL: 'https://llm.test',
+  LLM_MODEL: 'test-model',
+  RATE_TARGETS_PER_HOUR: '100',
+  RATE_TARGETS_PER_DAY: '100',
+  GLOBAL_TARGETS_PER_DAY: '100',
+}
+globalThis.Deno = { env: { get: (key) => env[key] } }
 
 let mockPayload = {}
 const originalFetch = globalThis.fetch
@@ -36,12 +44,12 @@ const candidate = (title, type, extra = {}) => ({
   ...extra,
 })
 
-// 1. Four candidates: one invalid type (recovered from kind), one duplicate
+// 1. Four candidates: one omitted type (inferred from kind), one duplicate
 //    title of that candidate -> three legal, unique candidates survive.
 mockPayload = {
   candidates: [
     candidate('self-attention 可以替代 recurrence 做序列转换', 'conclusion'),
-    candidate('重复标题候选', 'claim'),
+    candidate('重复标题候选', undefined),
     candidate('重复标题候选', 'method'),
     candidate('Transformer 的编码器-解码器层结构', 'section'),
   ],
@@ -111,6 +119,18 @@ assert.equal(data.candidates[0].gloss, longReason.slice(0, 80))
 assert.equal(data.candidates[0].gloss.length, 80)
 assert.equal(data.candidates[1].gloss, longReason.slice(0, 80))
 
+// Filtering an invalid row must preserve the identity of the recommendation.
+mockPayload = {
+  candidates: [null, candidate('A', 'method'), candidate('B', 'method')],
+  recommended: 1,
+}
+response = await post({ paperText })
+data = await response.json()
+assert.equal(response.status, 200)
+assert.equal(data.candidates[data.recommended].title, 'A')
+assert.equal(data.recommended, 0)
+assert.equal(data.note, undefined)
+
 // 2. Out-of-range or non-integer recommended falls back to the first
 //    decomposable candidate; a valid decomposable index is kept.
 mockPayload = {
@@ -136,6 +156,10 @@ response = await post({})
 assert.equal(response.status, 400)
 assert.equal((await response.json()).error, 'invalid_input')
 
+// An explicit invalid type cannot be inferred from kind.
+mockPayload = { candidates: [candidate('invalid', 'claim')], recommended: 0 }
+assert.equal((await (await post({ paperText })).json()).error, 'invalid_json')
+
 // 4. Empty candidates -> 400 invalid_json.
 mockPayload = { candidates: [], recommended: 0 }
 response = await post({ paperText })
@@ -159,8 +183,9 @@ assert.equal(data.recommended, 0)
 assert.deepEqual(data.candidates.map((c) => c.title), ['机制候选', '单一事实候选', '对比候选'])
 assert.equal(data.candidates[0].kind, 'mechanism')
 assert.equal(data.candidates[0].decomposable, true)
+assert.match(data.note, /可拆/)
 
-// 5b. All candidates atomic -> recommended=-1 + the fixed note.
+// 5b. Atomic ties preserve order and the user can continue to an explanation.
 mockPayload = {
   candidates: [
     candidate('事实一', 'conclusion', { kind: 'fact', decomposable: false }),
@@ -171,8 +196,9 @@ mockPayload = {
 }
 response = await post({ paperText })
 data = await response.json()
-assert.equal(data.recommended, -1)
-assert.equal(data.note, '材料目前更像事实陈述；补充机制/过程/因果段落，或自定义一个可拆的目标。')
+assert.equal(response.status, 200)
+assert.equal(data.recommended, 0)
+assert.match(data.note, /继续.*解释/)
 assert.equal(data.candidates[1].decomposable, false, 'definition is forced atomic')
 
 // 5c. Missing/invalid kind, decomposable, or decomposeReason drops the

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { isExpandResponse } from '../src/lib/api.ts'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
@@ -90,7 +91,7 @@ function request(extra = {}) {
       node: parent,
       lens: 'concept',
       mode: 'plan',
-      maxChildren: 3,
+      maxChildren: 5,
       paperText,
       ...extra,
     }),
@@ -104,6 +105,7 @@ const response = await handler(request())
 const data = await response.json()
 assert.equal(response.status, 200)
 assert.equal(data.ok, true)
+assert.ok(isExpandResponse(data, { node: parent, mode: 'plan', maxChildren: 5 }))
 assert.equal(data.children.length, 4, 'all four plan nodes survive')
 assert.equal(data.edges.length, 4)
 const byTitle = new Map(data.children.map((c) => [c.title, c]))
@@ -118,7 +120,7 @@ assert.equal(edgeByFrom.get(n3.id).to, n2.id)
 assert.equal(data.verification.checked, 4)
 assert.equal(data.verification.substringDropped, 0)
 
-// 2. A fabricated quote drops its node and the orphaned descendant.
+// 2. A fabricated quote drops its node. Keep descendants as background only.
 planPayload = {
   ...PLAN,
   nodes: PLAN.nodes.map((n) =>
@@ -137,6 +139,10 @@ const reattached = dropped.edges.find(
   (e) => e.from === droppedByTitle.get('self-attention 与前馈子层').id,
 )
 assert.equal(reattached.to, droppedByTitle.get('encoder 的 6 层堆叠').id, 'orphan reattaches to nearest survivor')
+
+assert.equal(reattached.type, 'thematic')
+assert.equal(reattached.required, false)
+assert.match(reattached.warrant, /待核查/)
 
 // 2b. External descendants of a dropped node survive and reattach.
 planPayload = {
@@ -170,7 +176,7 @@ const orphanEdge = new Map(orphaned.edges.map((e) => [e.from, e.to]))
 assert.equal(orphanEdge.get(e1.id), 'goal', 'first orphan reattaches to the goal')
 assert.equal(orphanEdge.get(e2.id), e1.id, 'deeper orphan keeps its surviving parent')
 
-// 2c. A non-string parent field invalidates that node instead of making it a root.
+// 2c. A non-string parent invalidates the plan instead of creating a root.
 planPayload = {
   status: 'structured',
   nodes: [
@@ -187,8 +193,7 @@ planPayload = {
   ],
 }
 const badParent = await (await handler(request())).json()
-assert.equal(badParent.children.length, 1)
-assert.equal(badParent.children[0].title, '合法根节点')
+assert.deepEqual(badParent, { ok: false, error: 'invalid_json' })
 
 // 3. Cyclic parent pointers are rejected.
 planPayload = {
@@ -255,6 +260,10 @@ const fallback = await handler(request())
 const fallbackData = await fallback.json()
 assert.equal(fallback.status, 200)
 assert.equal(fallbackData.children.length, 1)
+
+// A malformed plan cannot escape validation through a parallel children payload.
+planPayload = { ...planPayload, nodes: [PLAN.nodes[0], PLAN.nodes[0]] }
+assert.equal((await handler(request())).status, 400)
 
 globalThis.fetch = originalFetch
 console.log(`plan: all checks passed (judge calls: ${judgeCalls})`)

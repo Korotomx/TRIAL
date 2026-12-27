@@ -1,3 +1,4 @@
+import { selectFrontier } from '../src/graph/frontier.ts'
 import assert from 'node:assert/strict'
 import { sampleGraph } from '../src/graph/sample.ts'
 import {
@@ -22,17 +23,21 @@ assert.ok(md.includes('flowchart BT'))
 assert.ok(md.includes('-.->'), 'supports edge rendered dashed')
 
 const path = section(md, '## Critical path', '## Understood')
+const plan = selectFrontier(sampleGraph, { mastery: baseMastery })
+assert.deepEqual(
+  [...path.matchAll(/^\d+\. \*\*(.*?)\*\*/gm)].map(m => m[1]),
+  plan.orderedIds.map(id => sampleGraph.nodes.find(n => n.id === id).title),
+)
 const order = [
   'Query / Key / Value',
   'scaled dot-product attention',
   'multi-head attention',
   'Transformer encoder-decoder layer',
-  sampleGraph.target,
 ]
 let prev = -1
 for (const title of order) {
   const i = path.indexOf(`**${title}**`)
-  assert.ok(i > prev, `postorder: ${title}`)
+  assert.ok(i > prev, `frontier: ${title}`)
   prev = i
 }
 

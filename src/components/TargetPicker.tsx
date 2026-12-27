@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { createMaterial } from '../state/material'
 import {
   apiErrorMessage,
   extractTargets,
@@ -11,20 +12,13 @@ import { sampleGraph } from '../graph/sample'
 import { encoderSample } from '../graph/encoderSample'
 import type { GraphData, Lens } from '../types/graph'
 import {
-  latestSnapshot,
-  loadSnapshot,
-  removeSnapshot,
-  type PrereqSnapshot,
+  workspaces,
+  type ResumedWorkspace,
   type SnapshotMeta,
 } from '../lib/persistence'
 import ExpandableText from './ExpandableText'
 import MiniGraphPreview from './MiniGraphPreview'
 import CapabilityChips from './CapabilityChips'
-import BuildScaffold from './BuildScaffold'
-import { useSwarmScrollReveal } from '../hooks/useSwarmScrollReveal'
-import { swarm } from '../lib/swarm'
-import { planFromContainer } from '../lib/swarmPlan'
-import { SWARM_TIMING } from '../lib/swarmTiming'
 import { extractTextFromFile } from '../lib/pdfExtract'
 
 import { MAX_MATERIAL_CHARS } from '../lib/fileText'
@@ -68,7 +62,7 @@ interface TargetPickerProps {
     arxivUrl?: string,
   ) => void
   onLoadSample: (graph: GraphData) => void
-  onResume: (snapshot: PrereqSnapshot) => void
+  onResume: (resumed: ResumedWorkspace) => void
 }
 
 function formatTime(timestamp: number): string {
@@ -97,6 +91,30 @@ const builtInExamples: {
   },
 ]
 
+export function StorageNotice({ onRetry }: { onRetry?: () => void }) {
+  const status = useSyncExternalStore(workspaces.subscribe, workspaces.getStatus)
+  if (!status.warnings.length) return status.unsaved
+    ? <p role="status" className="text-xs text-mist-300">Saving changes…</p> : null
+  return (
+    <div role="alert" className="panel flex flex-wrap items-center gap-3 p-4 text-sm text-peach-300">
+      <div className="min-w-0 flex-1">
+        {status.warnings.map(code => <p key={code}>{{
+          unavailable: 'Browser storage is unavailable. Check site permissions.',
+          quota: 'Browser storage is full. Free up space to save your changes.',
+          corrupt: 'Some saved data is invalid or unsupported and has been ignored.',
+          conflict: 'Saved data conflicts with this workspace. No copy was overwritten.',
+          write: 'Could not verify the saved copy.',
+        }[code]}</p>)}
+        {status.unsaved && <p>Changes are still in memory. Retry before leaving.</p>}
+      </div>
+      <button type="button" className="btn btn-secondary" onClick={() => {
+        workspaces.retry()
+        onRetry?.()
+      }}>Retry</button>
+    </div>
+  )
+}
+
 export default function TargetPicker({
   onConfirm,
   onLoadSample,
@@ -110,15 +128,11 @@ export default function TargetPicker({
   const [selected, setSelected] = useState<number | null>(null)
   const [customTitle, setCustomTitle] = useState('')
   const [customLens, setCustomLens] = useState<Lens>('concept')
-  const [resume, setResume] = useState<SnapshotMeta | null>(() =>
-    latestSnapshot(),
-  )
+  const [recent, setRecent] = useState(workspaces.list)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const scrollRootRef = useRef<HTMLDivElement | null>(null)
-  const resultsScaffoldRef = useRef<HTMLDivElement | null>(null)
-  const requestIdRef = useRef(0)
-  const [building, setBuilding] = useState(false)
-  const [buildingSwarm, setBuildingSwarm] = useState(false)
+  const [material] = useState(createMaterial)
+  const [revision, setRevision] = useState(0)
   const [fileBusy, setFileBusy] = useState(false)
   const [fileDragging, setFileDragging] = useState(false)
   const [fileError, setFileError] = useState<string | null>(null)
@@ -130,13 +144,29 @@ export default function TargetPicker({
     warning?: string
   } | null>(null)
 
-  const handleFile = async (file: File | undefined) => {
-    if (!file || fileBusy) return
-    setFileBusy(true)
+  const replaceText = (body: string) => {
+    const next = material.replace(body)
+    setRevision(next)
+    setText(body)
+    setResult(null)
+    setSelected(null)
+    setError(null)
+    setLoading(false)
+    setFileInfo(null)
     setFileError(null)
+    setFileBusy(false)
+    return next
+  }
+
+  const handleFile = async (file: File | undefined) => {
+    if (!file) return
+    const at = replaceText('')
+    if (fileInputRef.current) fileInputRef.current.value = ''
+    setFileBusy(true)
     try {
       const result = await extractTextFromFile(file)
-      setText(result.text)
+      if (!material.current(at)) return
+      replaceText(result.text)
       setFileInfo({
         name: result.fileName,
         chars: result.text.length,
@@ -144,96 +174,66 @@ export default function TargetPicker({
         truncated: result.truncated,
         warning: result.warning,
       })
-      setResult(null)
-      setSelected(null)
-      setError(null)
     } catch (err) {
-      setFileError(err instanceof Error ? err.message : 'Could not read the file. Try again.')
-    } finally {
+      if (!material.current(at)) return
       setFileBusy(false)
-      if (fileInputRef.current) fileInputRef.current.value = ''
+      setFileError(err instanceof Error ? err.message : 'Could not read the file. Try again.')
     }
   }
 
-  const clearFile = () => {
-    setFileInfo(null)
-    setFileError(null)
-    setText('')
-    setResult(null)
-    setSelected(null)
-    setError(null)
+  const select = (index: number) => {
+    if (material.confirm(revision, result, index)) setSelected(index)
   }
 
-  const handleResumeClick = () => {
-    if (!resume) return
-    const snapshot = loadSnapshot(resume.key)
-    if (snapshot) {
-      onResume(snapshot)
+  const confirm = (choice: number | TargetCandidate) => {
+    const valid = material.confirm(revision, result, choice)
+    if (!valid) return
+    material.replace('')
+    onConfirm(valid.candidate, valid.text, valid.candidates, valid.index, arxivUrl.trim() || undefined)
+  }
+
+  const handleResumeClick = (entry: SnapshotMeta) => {
+    let confirmed = false
+    if (entry.version === 1) {
+      const legacy = workspaces.load(entry.key)
+      if (legacy && workspaces.find(legacy).some(match => match.key !== entry.key)) {
+        confirmed = window.confirm('A matching workspace already exists. Import this backup as a separate copy?')
+        if (!confirmed) return
+      }
+    }
+    const resumed = workspaces.resume(entry.key, confirmed)
+    if (resumed) {
+      material.replace('')
+      onResume(resumed)
     } else {
-      setResume(latestSnapshot())
+      setRecent(workspaces.list())
     }
   }
 
-  const handleClearResume = () => {
-    if (!resume) return
-    removeSnapshot(resume.key)
-    setResume(latestSnapshot())
+  const handleClearResume = (entry: SnapshotMeta) => {
+    if (!window.confirm(`Clear “${entry.target}” saved at ${formatTime(entry.updatedAt)}?`)) return
+    workspaces.remove(entry.key)
+    setRecent(workspaces.list())
   }
 
   const handleExtract = async () => {
     if (loading) return
-    const requestId = requestIdRef.current + 1
-    requestIdRef.current = requestId
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    const useSwarm = swarm.isEnabled()
-    const animate = !reduced && useSwarm
+    const signal = material.begin(revision)
+    if (!signal) return
     setLoading(true)
-    setBuilding(animate)
-    setBuildingSwarm(useSwarm)
     setError(null)
     setResult(null)
     setSelected(null)
 
-    let buildPromise: Promise<void> = Promise.resolve()
-    if (animate) {
-      await new Promise<void>((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-      )
-      const scaffold = resultsScaffoldRef.current
-      if (scaffold) {
-        scaffold.scrollIntoView({ block: 'center' })
-        buildPromise = useSwarm
-          ? swarm.build(
-              planFromContainer(scaffold, {
-                id: 'results',
-                label: 'Drawing candidate cards',
-                minDurationMs: SWARM_TIMING.RESULTS_REVEAL_MS,
-              }),
-            )
-          : new Promise<void>((resolve) => {
-              window.setTimeout(resolve, 1900)
-            })
-      }
-    }
-
     try {
-      const res = await extractTargets(text)
-      await buildPromise
-      if (requestIdRef.current !== requestId) return
-      setResult(res)
+      const res = await extractTargets(text, signal)
+      if (material.accept(signal, res)) setResult(res)
     } catch (err) {
-      await buildPromise
-      if (requestIdRef.current === requestId) setError(apiErrorMessage(err))
+      if (!signal.aborted) setError(apiErrorMessage(err))
     } finally {
-      if (requestIdRef.current === requestId) {
-        setLoading(false)
-        setBuilding(false)
-      }
-      requestAnimationFrame(() => swarm.release('results'))
+      if (!signal.aborted) setLoading(false)
     }
   }
-
-  useSwarmScrollReveal(scrollRootRef)
 
   useEffect(() => {
     document.documentElement.dataset.landing = '1'
@@ -260,10 +260,9 @@ export default function TargetPicker({
 
   useEffect(() => {
     return () => {
-      requestIdRef.current += 1
-      swarm.release('results')
+      material.replace('')
     }
-  }, [])
+  }, [material])
 
   const handleCustomConfirm = () => {
     const title = customTitle.trim()
@@ -279,8 +278,7 @@ export default function TargetPicker({
       confidence: 0.6,
       lens: customLens,
     }
-    const candidates = [...(result?.candidates ?? []), custom]
-    onConfirm(custom, text, candidates, candidates.length - 1, arxivUrl.trim() || undefined)
+    confirm(custom)
   }
 
   const cleanedLength = text.replace(/\s+/g, '').length
@@ -349,41 +347,48 @@ export default function TargetPicker({
             // original language preserved · warnings under the input
           </p>
         </div>
-        {resume && (
-          <div className="panel mt-4 flex flex-wrap items-center gap-3 p-4">
-            <div className="min-w-0 flex-1">
-              <p className="text-xs text-mist-500">Continue where you left off</p>
-              <h2
-                className="mt-0.5 truncate text-sm font-semibold text-mist-100"
-                title={resume.target}
-              >
-                {resume.target}
-              </h2>
-              <p className="mt-1 text-xs text-mist-500">
-                {resume.nodeCount} nodes · updated {formatTime(resume.updatedAt)}
-              </p>
-            </div>
-            <div className="flex shrink-0 gap-2">
-              <button
-                type="button"
-                onClick={handleResumeClick}
-                className="btn btn-primary h-10 md:h-8"
-              >
-                Continue
-              </button>
-              <button
-                type="button"
-                onClick={handleClearResume}
-                className="btn btn-secondary h-10 md:h-8"
-              >
-                Clear
-              </button>
-            </div>
-          </div>
+        <StorageNotice onRetry={() => setRecent(workspaces.list())} />
+        {recent.length > 0 && (
+          <section aria-label="Recent workspaces" className="mt-4 max-h-64 overflow-y-auto">
+            <p className="text-xs text-mist-500">Recent workspaces · Starting a target or example creates a new copy.</p>
+            {recent.map(resume => (
+              <div key={resume.key} className="panel mt-2 flex flex-wrap items-center gap-3 p-4">
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs text-mist-500">{resume.version === 1 ? 'v1 backup · import a copy' : 'Continue where you left off'}</p>
+                  <h2
+                    className="mt-0.5 truncate text-sm font-semibold text-mist-100"
+                    title={resume.target}
+                  >
+                    {resume.target}
+                  </h2>
+                  <p className="mt-1 text-xs text-mist-500">
+                    {resume.graphMode} · {lensLabels[resume.lens]} · {resume.nodeCount} nodes · {formatTime(resume.updatedAt)}
+                    {' · '}{resume.digest} / {resume.key.slice(-6)}
+                  </p>
+                </div>
+                <div className="flex shrink-0 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleResumeClick(resume)}
+                    className="btn btn-primary h-10 md:h-8"
+                  >
+                    {resume.version === 1 ? 'Resume' : 'Continue'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleClearResume(resume)}
+                    className="btn btn-secondary h-10 md:h-8"
+                  >
+                    Clear
+                  </button>
+                </div>
+              </div>
+            ))}
+          </section>
         )}
         <div className="mt-4 grid gap-4 lg:mt-6 lg:grid-cols-[minmax(0,1.45fr)_minmax(300px,0.75fr)] lg:gap-6">
           <section className="flex min-w-0 flex-col gap-4">
-        <div className="panel p-4 md:p-5" data-swarm-reveal>
+        <div className="panel p-4 md:p-5">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3 border-b border-ink-700 pb-3">
             <div className="flex items-center gap-2">
               <span className="h-2 w-2 bg-peach-300" aria-hidden="true" />
@@ -422,7 +427,7 @@ export default function TargetPicker({
                 </span>
                 <button
                   type="button"
-                  onClick={clearFile}
+                  onClick={() => replaceText('')}
                   className="btn btn-ghost h-8 shrink-0 px-2 text-xs"
                 >
                   Clear
@@ -449,7 +454,7 @@ export default function TargetPicker({
           >
             <textarea
               value={text}
-              onChange={(e) => setText(e.target.value)}
+              onChange={(e) => replaceText(e.target.value)}
               maxLength={MAX_PAPER_CHARS}
               rows={10}
               aria-label="Material text"
@@ -514,14 +519,6 @@ export default function TargetPicker({
           </details>
         </div>
 
-        {building && (
-          <BuildScaffold
-            containerRef={resultsScaffoldRef}
-            cards={3}
-            swarm={buildingSwarm}
-          />
-        )}
-
         {error && (
           <div className="flex items-center justify-between gap-3 rounded-lg border border-danger-400/40 bg-danger-400/10 p-3 text-sm text-danger-400">
             <span>Extraction failed: {error}</span>
@@ -540,10 +537,10 @@ export default function TargetPicker({
             <h2 className="text-sm font-medium text-mist-300">
               Choose a learning goal ({result.candidates.length} candidates)
             </h2>
-            {result.recommended === -1 && (
+            {(result.note || result.recommended === -1) && (
               <div className="rounded-lg border border-warning-400/40 bg-warning-400/10 p-3 text-sm leading-5 text-warning-400">
                 {result.note ??
-                  'This material reads like a set of facts. Add mechanism, process, or causal detail — or write a custom decomposable goal.'}
+                  'These goals are atomic. Choose one to continue with an explanation.'}
               </div>
             )}
             {result.candidates.map((candidate, i) => (
@@ -551,11 +548,11 @@ export default function TargetPicker({
                 key={`${candidate.title}-${i}`}
                 role="button"
                 tabIndex={0}
-                onClick={() => setSelected(i)}
+                onClick={() => select(i)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault()
-                    setSelected(i)
+                    select(i)
                   }
                 }}
                 className={`panel relative w-full cursor-pointer p-4 text-left transition-colors ${
@@ -564,7 +561,7 @@ export default function TargetPicker({
                     : 'hover:border-ink-600'
                 }`}
               >
-                {i === result.recommended && candidate.decomposable && (
+                {i === result.recommended && (
                   <span className="badge badge-warning absolute right-3 top-3">
                     Recommended
                   </span>
@@ -607,18 +604,8 @@ export default function TargetPicker({
             ))}
             <button
               type="button"
-              disabled={selected === null}
-              onClick={() => {
-                if (selected !== null) {
-                  onConfirm(
-                    result.candidates[selected],
-                    text,
-                    result.candidates,
-                    selected,
-                    arxivUrl.trim() || undefined,
-                  )
-                }
-              }}
+              disabled={selected === null || !text.trim()}
+              onClick={() => selected !== null && confirm(selected)}
               className="btn btn-primary mt-1 h-10 w-full md:h-8 md:w-auto"
             >
               Build the graph with this goal
@@ -653,7 +640,7 @@ export default function TargetPicker({
             </select>
             <button
               type="button"
-              disabled={customTitle.trim().length === 0}
+              disabled={!customTitle.trim() || !text.trim()}
               onClick={handleCustomConfirm}
               className="btn btn-secondary h-10 shrink-0 md:h-8"
             >
@@ -696,7 +683,6 @@ export default function TargetPicker({
         <details
           id="examples"
           className="mt-8 border border-ink-700 bg-ink-900/40 px-3 py-2"
-          data-swarm-reveal
         >
           <summary className="cursor-pointer py-1 font-mono text-[10px] uppercase tracking-[0.14em] text-mist-500">
             // Built-in examples (no API) · {builtInExamples.length}
@@ -706,7 +692,10 @@ export default function TargetPicker({
               <button
                 key={example.title}
                 type="button"
-                onClick={() => onLoadSample(example.graph)}
+                onClick={() => {
+                  material.replace('')
+                  onLoadSample(example.graph)
+                }}
                 className="panel p-4 text-left transition-colors hover:border-peach-300"
               >
                 <span className="badge badge-accent">{example.lensLabel}</span>

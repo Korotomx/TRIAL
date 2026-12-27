@@ -47,9 +47,12 @@ function edge(from, to) {
   return { id: `e-${from}`, from, to, type: 'requires', warrant: '推导链', confidence: 0.85, required: true }
 }
 
-const verification = {
-  checked: 4, substringDropped: 0, semanticDropped: 0, partial: 0,
-  unchecked: 0, external: 0, externalRefs: 0, externalDropped: 0,
+function verificationFor(checked) {
+  return {
+    checked, substringDropped: 0, semanticDropped: 0, partial: 0,
+    unchecked: 0, external: 0, externalRefs: 0, externalDropped: 0,
+    droppedExternalNodes: 0, droppedRefs: 0, budgetSkipped: 0,
+  }
 }
 
 const DEEP_PLAN = {
@@ -68,7 +71,8 @@ const DEEP_PLAN = {
     edge('goal-c3', 'goal-c2'),
     edge('goal-c4', 'goal'),
   ],
-  verification,
+  externalDropped: 0,
+  verification: verificationFor(4),
 }
 
 const SHALLOW_PLAN = {
@@ -77,7 +81,8 @@ const SHALLOW_PLAN = {
   status: 'structured',
   children: [node('goal-c1', 'Layer stack', true), node('goal-c2', 'Two sub-layers', true)],
   edges: [edge('goal-c1', 'goal'), edge('goal-c2', 'goal-c1')],
-  verification,
+  externalDropped: 0,
+  verification: verificationFor(2),
 }
 
 const TOPUP = {
@@ -86,7 +91,8 @@ const TOPUP = {
   status: 'structured',
   children: [node('goal-c2-c1', 'Sub-layer order', true)],
   edges: [edge('goal-c2-c1', 'goal-c2')],
-  verification,
+  externalDropped: 0,
+  verification: verificationFor(1),
 }
 
 fs.mkdirSync(EVIDENCE, { recursive: true })

@@ -8,11 +8,14 @@ import {
 import type {
   DecompositionStatus,
   GraphData,
+  GraphEdge,
   GraphNode,
   Lens,
   MicroData,
   NodeType,
 } from '../types/graph'
+import type { Actions } from '../state/availableActions'
+import { expansionState } from '../graph/derivation'
 import type { MasteryState } from '../graph/visibility'
 import { evidenceLabel } from '../lib/confidence'
 import ExternalRefs from './ExternalRefs'
@@ -57,6 +60,60 @@ const atomicStopDefaults: Partial<Record<DecompositionStatus, string>> = {
   atomic_skill: 'A single operation. Practice the steps rather than split it.',
 }
 
+export function MasteryButtons({ node, graph, value, derived, steps, onMark }: {
+  node: GraphNode
+  graph: GraphData
+  value: MasteryState
+  derived: boolean
+  steps: GraphEdge[]
+  onMark: (value: MasteryState, step?: string) => void
+}) {
+  const [selected, setSelected] = useState('')
+  const step = steps.find(edge => edge.id === selected)?.id
+  const needsStep = steps.length > 0 && !step
+  const known = value === 'known'
+  const goal = node.type === 'goal'
+  if (goal && !known && value !== 'skip') return null
+  return (
+    <div className="flex flex-wrap gap-2 border-t border-ink-800 pt-3">
+      <span className="w-full text-xs text-mist-300">
+        {derived ? 'Derived' : known ? 'Understood directly' : value === 'skip' ? 'Skipped' :
+          value === 'learning' ? 'Learning' : 'Not yet understood'}
+      </span>
+      {steps.length > 0 && (
+        <select aria-label="Step to withdraw" className="field w-full text-xs"
+          value={step ?? ''} onChange={event => setSelected(event.target.value)}>
+          <option value="">Choose a step to withdraw…</option>
+          {steps.map(edge => (
+            <option key={edge.id} value={edge.id}>
+              {graph.nodes.find(n => n.id === edge.from)?.title} · {edge.warrant}
+            </option>
+          ))}
+        </select>
+      )}
+      {value === 'skip' ? (
+        <button type="button" className="btn btn-secondary" onClick={() => onMark('unknown')}>Recover</button>
+      ) : (
+        <>
+          <button type="button" className="btn btn-secondary h-9" disabled={needsStep}
+            onClick={() => onMark(known ? 'unknown' : 'known', step)}>
+            {known ? 'Mark as unclear' : 'I understand this'}
+          </button>
+          {!goal && (
+            <>
+              <button type="button" className="btn btn-secondary h-9" disabled={needsStep}
+                onClick={() => onMark(value === 'learning' ? 'unknown' : 'learning', step)}>
+                {value === 'learning' ? 'Stop learning' : 'Learning'}
+              </button>
+              <button type="button" className="btn btn-secondary h-9" onClick={() => onMark('skip')}>Skip</button>
+            </>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
 interface InspectorProps {
   node: GraphNode | null
   graph?: GraphData | null
@@ -64,18 +121,15 @@ interface InspectorProps {
   onTabChange: (tab: 'inspector' | 'derivation') => void
   derivation?: ReactNode
   onClose: () => void
-  masteryState: MasteryState
-  onToggleKnown: () => void
-  onMarkSkip: () => void
-  canFetchExpand?: boolean
-  expanding?: boolean
+  masteryButtons: ReactNode
+  actions: Actions
+  onRetry: () => void
   expandError?: string | null
   emptyExpand?: boolean
   onFetchExpand?: () => void
   onRefineLens?: (lens: Lens) => void
   selectedLens?: Lens | null
   onOpenEvidence?: () => void
-  canExplainExternal?: boolean
   onExplainExternal?: () => void
   onChangeTarget?: () => void
   onSetMicro?: (nodeId: string, micro: MicroData | undefined) => void
@@ -88,22 +142,20 @@ export default function Inspector({
   onTabChange,
   derivation,
   onClose,
-  masteryState,
-  onToggleKnown,
-  onMarkSkip,
-  canFetchExpand = false,
-  expanding = false,
+  masteryButtons,
+  actions,
+  onRetry,
   expandError = null,
   emptyExpand = false,
   onFetchExpand,
   onRefineLens,
   selectedLens = null,
   onOpenEvidence,
-  canExplainExternal = false,
   onExplainExternal,
   onChangeTarget,
   onSetMicro,
 }: InspectorProps) {
+  const { canExpand, canExplain, expanding } = actions
   const [showConfidenceHelp, setShowConfidenceHelp] = useState(false)
   const [figurePickerOpen, setFigurePickerOpen] = useState(false)
   const confidenceHelpRef = useRef<HTMLDivElement>(null)
@@ -540,15 +592,15 @@ export default function Inspector({
           <h3 className="text-sm font-medium text-warning-400">
             This goal cannot be split yet
           </h3>
-          {node.lenses && node.lenses.length > 0 && (
+          {actions.lenses.length > 0 && (
             <>
               <p className="mt-2 text-xs text-mist-500">Pick a lens and retry:</p>
               <div className="mt-1.5 flex flex-wrap gap-1.5">
-                {node.lenses.map((lens) => (
+                {actions.lenses.map((lens) => (
                   <button
                     key={lens}
                     type="button"
-                    disabled={expanding}
+                    disabled={!actions.canRefine}
                     onClick={() => onRefineLens?.(lens)}
                     className={`btn btn-sm h-10 rounded-full md:h-7 ${
                       selectedLens === lens
@@ -593,31 +645,37 @@ export default function Inspector({
         </section>
       )}
 
-      {canFetchExpand && (
+      {graph && actions.canFocus && !canExpand && expansionState(graph, node) === 'partial' && (
+        <p className="mt-3 text-sm text-mist-500">
+          This plan already has steps here. Ask another question from the node menu.
+        </p>
+      )}
+      {actions.hint && (
+        <p className="mt-3 text-sm text-mist-500">{actions.hint}</p>
+      )}
+      {canExpand && (
         <button
           type="button"
-          disabled={expanding}
           onClick={onFetchExpand}
           className="btn mt-5 h-10 w-full border-accent-600 bg-accent-500/15 text-accent-400 hover:bg-accent-500/25 md:h-8"
         >
-          {expanding ? 'Expanding…' : 'Not clear — go one level down'}
+          Not clear — go one level down
         </button>
       )}
 
-      {canExplainExternal && expanding && (
+      {expanding && (
         <div className="mt-3 rounded-lg border border-info-400/40 bg-info-400/10 p-2.5 text-xs leading-5 text-info-400">
-          Adding external explanation… (10–20s)
+          Expanding…
         </div>
       )}
 
-      {canExplainExternal && !node.externalExplainError && (
+      {canExplain && !node.externalExplainError && (
         <button
           type="button"
-          disabled={expanding}
           onClick={onExplainExternal}
           className="btn mt-5 h-10 w-full border-info-400/60 bg-info-400/10 text-info-400 hover:bg-info-400/20 md:h-8"
         >
-          {expanding ? 'Adding explanation… (10–20s)' : 'Still unclear — add an explanation'}
+          Still unclear — add an explanation
         </button>
       )}
 
@@ -629,7 +687,7 @@ export default function Inspector({
           <div className="mt-2 flex flex-wrap gap-2">
             <button
               type="button"
-              disabled={expanding}
+              disabled={!canExplain}
               onClick={onExplainExternal}
               className="btn btn-sm btn-danger h-10 md:h-7"
             >
@@ -651,8 +709,8 @@ export default function Inspector({
           <p className="text-sm leading-5 text-danger-400">Expansion failed: {expandError}</p>
           <button
             type="button"
-            disabled={expanding}
-            onClick={onFetchExpand}
+            disabled={!actions.canRetry}
+            onClick={onRetry}
             className="btn btn-sm btn-danger mt-2 h-10 md:h-7"
           >
             Retry
@@ -664,37 +722,13 @@ export default function Inspector({
         <p className="mt-3 text-sm text-mist-500">No prerequisites found this time.</p>
       )}
 
-      {node.status === 'structured' &&
-        node.childrenLoaded &&
-        !node.external &&
-        !emptyExpand && (
-          <p className="mt-3 rounded-lg border border-ink-700 bg-ink-900/60 p-2.5 text-xs leading-5 text-mist-500">
-            This layer has already been expanded. If it is still unclear, click the specific child that confuses you.
-          </p>
-        )}
+      {actions.loaded && !emptyExpand && (
+        <p className="mt-3 rounded-lg border border-ink-700 bg-ink-900/60 p-2.5 text-xs leading-5 text-mist-500">
+          This layer has already been expanded. You can still ask a question from the node menu.
+        </p>
+      )}
 
-      <div className="mt-5 flex gap-2 border-t border-ink-800 pt-4">
-        <button
-          type="button"
-          disabled={node.type === 'goal'}
-          onClick={onToggleKnown}
-          className={`btn h-10 flex-1 md:h-8 ${
-            masteryState === 'known'
-              ? 'border-success-400/60 bg-success-400/15 text-success-400 hover:bg-success-400/25'
-              : 'btn-secondary'
-          }`}
-        >
-          {masteryState === 'known' ? 'Mark as unclear' : 'I understand this'}
-        </button>
-        <button
-          type="button"
-          disabled={node.type === 'goal'}
-          onClick={onMarkSkip}
-          className="btn btn-secondary h-10 flex-1 md:h-8"
-        >
-          Skip
-        </button>
-      </div>
+      <div className="mt-5">{masteryButtons}</div>
     </aside>
     </>
   )

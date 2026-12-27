@@ -1,0 +1,12 @@
+{
+  "generated": "2026-12-27T06:50:19+00:00",
+  "preCommit": [
+    "npm run typecheck"
+  ],
+  "prePush": [
+    "npm run check"
+  ],
+  "notes": [
+    "使用 .git-feedback.json 覆盖"
+  ]
+}

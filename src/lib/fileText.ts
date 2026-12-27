@@ -1,4 +1,6 @@
-export const MAX_MATERIAL_CHARS = 400_000
+import { MAX_PAPER_CHARS } from '../../functions/app/contract.ts'
+
+export const MAX_MATERIAL_CHARS = MAX_PAPER_CHARS
 export const MAX_FILE_BYTES = 20 * 1024 * 1024
 export const MAX_PDF_PAGES = 120
 

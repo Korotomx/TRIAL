@@ -135,14 +135,21 @@ async function checkTargets(baseUrl, origin, timeoutMs, strictTargets) {
   if (candidates < 1 || candidates > 3) {
     return failed('targets', result, `expected 1-3 candidates, got ${candidates}`)
   }
-  if (!Number.isInteger(recommended) || recommended < -1 || recommended >= candidates) {
-    return failed('targets', result, `expected recommended index in [-1, ${candidates}), got ${recommended}`)
+  if (!Number.isInteger(recommended) || recommended < 0 || recommended >= candidates) {
+    return failed('targets', result, `expected recommended index in [0, ${candidates}), got ${recommended}`)
   }
-  if (recommended === -1) {
+  const selected = data.candidates[recommended]
+  if (!selected?.decomposable) {
+    if (selected?.decomposable !== false || data.candidates.some(c => c.decomposable || c.confidence > selected.confidence)) {
+      return failed('targets', result, 'expected a decomposable target or the most confident atomic target')
+    }
+    if (typeof data.note !== 'string' || !data.note.trim()) {
+      return failed('targets', result, 'missing explanation fallback note')
+    }
     if (strictTargets) {
       return failed('targets', result, `no decomposable target recommended (note: ${data.note ?? '-'})`)
     }
-    return passed('targets', result, `candidates=${candidates} recommended=-1 (no decomposable target)`)
+    return passed('targets', result, `candidates=${candidates} recommended=${recommended} (explanation fallback)`)
   }
   return passed('targets', result, `candidates=${candidates} recommended=${recommended}`)
 }

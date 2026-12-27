@@ -157,7 +157,7 @@ const requiresEdge = {
   assert.equal(data.edges[0].from, child.id)
   assert.deepEqual(data.verification, {
     checked: 0, substringDropped: 0, semanticDropped: 0, partial: 0, unchecked: 0,
-    external: 1, externalRefs: 1, externalDropped: 0,
+    external: 1, externalRefs: 1, externalDropped: 0, droppedExternalNodes: 0, droppedRefs: 0, budgetSkipped: 0,
   })
   assert.deepEqual(linkMethods.get(validRef.url), ['HEAD'], 'HEAD first, no GET when reachable')
   console.log('a) external child kept, unverified, link reachable ✓')
@@ -201,6 +201,8 @@ const requiresEdge = {
   assert.equal(data.verification.external, 1)
   assert.equal(data.verification.externalRefs, 1)
   assert.equal(data.verification.externalDropped, 6)
+  assert.equal(data.verification.droppedRefs, 6)
+  assert.equal(data.verification.droppedExternalNodes, 0)
   console.log('c) invalid refs dropped individually, node kept ✓')
 }
 
@@ -243,7 +245,7 @@ const requiresEdge = {
   const data = await expand({
     status: 'structured',
     children: many,
-    edges: [requiresEdge],
+    edges: many.map((_, i) => ({ ...requiresEdge, from: 'child-' + (i + 1) })),
   })
   assert.equal(data.children.length, 3)
   assert.deepEqual(data.children.map((c) => c.title), ['外部前置 1', '外部前置 2', '外部前置 3'])
