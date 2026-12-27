@@ -44,12 +44,12 @@ const candidate = (title, type, extra = {}) => ({
   ...extra,
 })
 
-// 1. Four candidates: one invalid type (recovered from kind), one duplicate
+// 1. Four candidates: one omitted type (inferred from kind), one duplicate
 //    title of that candidate -> three legal, unique candidates survive.
 mockPayload = {
   candidates: [
     candidate('self-attention 可以替代 recurrence 做序列转换', 'conclusion'),
-    candidate('重复标题候选', 'claim'),
+    candidate('重复标题候选', undefined),
     candidate('重复标题候选', 'method'),
     candidate('Transformer 的编码器-解码器层结构', 'section'),
   ],
@@ -155,6 +155,10 @@ assert.equal(data.recommended, 1)
 response = await post({})
 assert.equal(response.status, 400)
 assert.equal((await response.json()).error, 'invalid_input')
+
+// An explicit invalid type cannot be inferred from kind.
+mockPayload = { candidates: [candidate('invalid', 'claim')], recommended: 0 }
+assert.equal((await (await post({ paperText })).json()).error, 'invalid_json')
 
 // 4. Empty candidates -> 400 invalid_json.
 mockPayload = { candidates: [], recommended: 0 }

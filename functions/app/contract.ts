@@ -46,6 +46,14 @@ export const EXTERNAL_TRUSTS = ['high', 'medium', 'low'] as const
 export const MAX_EXTERNAL_CHILDREN = 3
 export const MAX_EXTERNAL_TOTAL = 12
 export const MAX_EXTERNAL_DEPTH = 2
+export const MAX_USED_HINT = 10_000
+export const MAX_DEPTH_HINT = 100
+export const MAX_PLAN_KEY_CHARS = 20
+export const FRAME_SLOTS = ['defines', 'supports', 'derives'] as const
+export type FrameSlot = (typeof FRAME_SLOTS)[number]
+export const FRAME_LABELS: Record<FrameSlot, string> = {
+  defines: '是什么', supports: '为什么', derives: '怎么实现',
+}
 export const MAX_EXTERNAL_REFS = 3
 
 export const MAX_SUGGESTIONS = 3
@@ -135,6 +143,13 @@ export interface GraphEdge {
   frame?: boolean
 }
 
+export type ParentRelation = Pick<GraphEdge, 'type' | 'required' | 'warrant'>
+
+export function isParentRelation(value: unknown): value is ParentRelation & Record<string, unknown> {
+  return isRecord(value) && includes(EDGE_TYPES, value.type) &&
+    typeof value.required === 'boolean' && isNonEmptyString(value.warrant)
+}
+
 type Relation = Pick<GraphEdge, 'type' | 'required' | 'frame'>
 
 export function isFreeEdge(edge: Relation): boolean {
@@ -152,9 +167,8 @@ export function isDerivationEdge(edge: Relation): boolean {
 }
 
 export function isGraphEdge(edge: unknown): edge is GraphEdge {
-  return isRecord(edge) && isNonEmptyString(edge.id) && isNonEmptyString(edge.from) &&
-    isNonEmptyString(edge.to) && includes(EDGE_TYPES, edge.type) && isNonEmptyString(edge.warrant) &&
-    isConfidence(edge.confidence) && typeof edge.required === 'boolean' &&
+  return isParentRelation(edge) && withinLimit(edge.id, MAX_ID_CHARS) &&
+    isNonEmptyString(edge.from) && isNonEmptyString(edge.to) && isConfidence(edge.confidence) &&
     (edge.frame === undefined || typeof edge.frame === 'boolean')
 }
 
@@ -194,7 +208,7 @@ export interface ExpandInput {
   }
   lens: Lens
   mode?: ExpandMode
-  maxChildren: number
+  maxChildren?: number
   paperText: string
   allowExternal?: boolean
   externalUsed?: number
@@ -223,6 +237,7 @@ export interface ExpandChild {
   micro?: MicroData
   main?: boolean
   frame?: boolean
+  frameSlot?: FrameSlot
   verified?: boolean
   support?: 'unchecked'
   confidence: number
@@ -239,10 +254,12 @@ export interface ExpandResponse {
   questions?: string[]
   externalOnly?: boolean
   externalFallback?: 'empty'
+  externalDropped: number
   verification: VerificationSummary
 }
 
 export interface VerificationSummary {
+  /** All original candidates checked before allocation, excluding explanation frames. */
   checked: number
   substringDropped: number
   semanticDropped: number
@@ -250,7 +267,25 @@ export interface VerificationSummary {
   unchecked: number
   external: number
   externalRefs: number
+  /** Discarded external nodes plus independently discarded references. */
   externalDropped: number
+  droppedExternalNodes: number
+  droppedRefs: number
+  /** Nodes excluded by any budget, including external nodes counted above. */
+  budgetSkipped: number
+}
+
+export function isVerificationSummary(v: unknown): v is VerificationSummary {
+  return isRecord(v) && isCount(v.droppedExternalNodes) && isCount(v.droppedRefs) &&
+    [v.checked, v.substringDropped, v.semanticDropped, v.partial, v.unchecked,
+      v.external, v.externalRefs, v.externalDropped, v.budgetSkipped].every(isCount) &&
+    v.externalDropped === v.droppedExternalNodes + v.droppedRefs
+}
+
+export function verifiedSides(parent: string, children: ExpandChild[], edges: GraphEdge[]) {
+  const verified = new Set(children.filter(c => c.source?.verified && !c.frame).map(c => c.id))
+  return new Set(edges.filter(e => e.to === parent && verified.has(e.from) &&
+    (e.type === 'supports' || e.type === 'contradicts')).map(e => e.type))
 }
 
 export function isMicroData(m: unknown): m is MicroData {
@@ -264,7 +299,7 @@ export function isMicroData(m: unknown): m is MicroData {
     !/<script\b|<foreignObject\b|\bon[a-z]+\s*=|href\s*=\s*["']https?:|xlink:href/i.test(m.svg)
 }
 
-function isExternalSource(ref: unknown): ref is ExternalSource {
+export function isExternalSource(ref: unknown): ref is ExternalSource {
   return isRecord(ref) && withinLimit(ref.title, MAX_REF_CHARS) &&
     withinLimit(ref.url, MAX_URL_CHARS) && /^https?:\/\/[^\s/]+/i.test(ref.url) &&
     includes(EXTERNAL_KINDS, ref.kind) && includes(EXTERNAL_TRUSTS, ref.trust) &&
@@ -279,6 +314,7 @@ export function isExpandChild(c: unknown): c is ExpandChild {
       !includes(NODE_TYPES, c.type) || c.type === 'goal' || !isConfidence(c.confidence) ||
       ![c.main, c.frame, c.illustrative, c.external].every(v => v === undefined || typeof v === 'boolean') ||
       (c.micro !== undefined && !isMicroData(c.micro))) return false
+  if (c.frameSlot !== undefined && (!c.frame || !includes(FRAME_SLOTS, c.frameSlot))) return false
   if (c.external) {
     return c.source === null && withinLimit(c.sourceNote, MAX_REF_CHARS) &&
       (c.verified === undefined || c.verified === false) &&

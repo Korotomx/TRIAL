@@ -125,6 +125,18 @@ const skipped = isParentEligible(
 assert.equal(skipped.eligible, false, 'skip blocks parent')
 assert.deepEqual(skipped.skipped.map((n) => n.id), ['a'])
 
+// Optional supports remain ordinary steps except for frames and insufficient sources.
+for (const [status, frame] of [['structured', true], ['insufficient_source', false]]) {
+  const variant = {
+    ...graph,
+    nodes: nodes.map(n => n.id === 'goal' ? { ...n, status } : n),
+    edges: edges.map(e => e.id === 'ec' ? { ...e, frame } : e),
+  }
+  assert.deepEqual(getSteps(variant, 'goal').supportSteps, [])
+  assert.equal(isParentComplete(variant, 'goal', { ea: true, eb: true }), true)
+  assert.equal(isParentEligible(variant, 'goal', { ...baseMastery, c: 'unknown' }).eligible, true)
+}
+
 const derivedGoal = isParentEligible(graph, 'goal', baseMastery, { goal: true })
 assert.equal(derivedGoal.eligible, false, 'derived parent is not offered')
 assert.equal(derivedGoal.reason, 'derived')

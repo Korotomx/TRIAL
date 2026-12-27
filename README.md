@@ -135,11 +135,12 @@ Optional rate-limit overrides: `RATE_TARGETS_PER_HOUR=10`, `RATE_TARGETS_PER_DAY
 
 ## Tests
 
-Run `npm run typecheck` for TypeScript and `npm run check` for all 17 offline Node checks. Each check runs in a separate process. The suite runs to completion and exits nonzero if any check fails.
+Run `npm run typecheck` for TypeScript and `npm run check` for all 18 offline Node checks. Each check runs in a separate process. The suite runs to completion and exits nonzero if any check fails.
 
 Run individual checks as needed. The CDP and live smoke tests require separate commands.
 
 ```bash
+npm run check:evidence-budget # evidence branches, frame roles, shared limits and drop counts
 npm run check:plan     # plan mode: 3-layer spine, orphan reattachment, cycles, external nodes
 npm run check:frame    # explanation-frame fallback
 npm run check:verify   # citation verification

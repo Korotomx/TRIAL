@@ -91,7 +91,7 @@ function request(extra = {}) {
       node: parent,
       lens: 'concept',
       mode: 'plan',
-      maxChildren: 3,
+      maxChildren: 5,
       paperText,
       ...extra,
     }),
@@ -105,7 +105,7 @@ const response = await handler(request())
 const data = await response.json()
 assert.equal(response.status, 200)
 assert.equal(data.ok, true)
-assert.ok(isExpandResponse(data, { node: parent, mode: 'plan', maxChildren: 3 }))
+assert.ok(isExpandResponse(data, { node: parent, mode: 'plan', maxChildren: 5 }))
 assert.equal(data.children.length, 4, 'all four plan nodes survive')
 assert.equal(data.edges.length, 4)
 const byTitle = new Map(data.children.map((c) => [c.title, c]))
@@ -120,7 +120,7 @@ assert.equal(edgeByFrom.get(n3.id).to, n2.id)
 assert.equal(data.verification.checked, 4)
 assert.equal(data.verification.substringDropped, 0)
 
-// 2. A fabricated quote drops its node and the orphaned descendant.
+// 2. A fabricated quote drops its node. Keep descendants as background only.
 planPayload = {
   ...PLAN,
   nodes: PLAN.nodes.map((n) =>
@@ -139,6 +139,10 @@ const reattached = dropped.edges.find(
   (e) => e.from === droppedByTitle.get('self-attention 与前馈子层').id,
 )
 assert.equal(reattached.to, droppedByTitle.get('encoder 的 6 层堆叠').id, 'orphan reattaches to nearest survivor')
+
+assert.equal(reattached.type, 'thematic')
+assert.equal(reattached.required, false)
+assert.match(reattached.warrant, /待核查/)
 
 // 2b. External descendants of a dropped node survive and reattach.
 planPayload = {

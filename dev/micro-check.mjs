@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { expandNode } from '../src/lib/api.ts'
 
 globalThis.Deno = { env: { get: () => 'test-key' } }
 
@@ -57,7 +58,10 @@ globalThis.fetch = async (_url, init) => {
   }
   return jsonResponse({
     status: 'structured', children,
-    edges: [],
+    edges: children.map((child, i) => ({
+      from: 'child-' + (i + 1), to: 'goal', type: 'requires',
+      required: true, confidence: child.confidence, warrant: child.whyNeeded,
+    })),
   })
 }
 
@@ -97,5 +101,17 @@ assert.equal(byTitle['错误图号'].micro, undefined, 'invalid figureId drops m
 assert.equal(byTitle['SVG 图解'].micro.kind, 'svg')
 assert.equal(byTitle['危险 SVG'].micro, undefined, 'script svg drops micro')
 assert.equal(byTitle['Claim 不应有图解'].micro, undefined, 'unsupported type drops micro')
+
+// An arXiv figure may have no caption. It is displayable but not prompt material.
+let sent
+globalThis.fetch = async (_, init) => {
+  sent = JSON.parse(init.body)
+  return Response.json(data)
+}
+await expandNode({
+  node: { id: 'goal' }, maxChildren: 5,
+  figureCaptions: [{ id: 'fig-1', caption: 'A' }, { id: 'fig-2', caption: '' }],
+})
+assert.deepEqual(sent.figureCaptions, [{ id: 'fig-1', caption: 'A' }])
 
 console.log('micro: figure/svg validation and type gating ✓')

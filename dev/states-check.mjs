@@ -149,7 +149,7 @@ async function expand(output, judge = []) {
 {
   const data = await expand({ status: 'unknown', children: [], edges: [] })
   assert.equal(data.status, 'unknown')
-  assert.ok(data.stopReason.trim())
+  assert.match(data.stopReason, /补充原文|解释/)
   assert.deepEqual(data.children, [])
   assert.deepEqual(data.edges, [])
   console.log('e) unknown 空结果带停止原因 ✓')
