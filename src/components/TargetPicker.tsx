@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createMaterial } from '../state/material'
 import { HeroPointers } from './HeroPointers'
 import {
@@ -13,9 +13,9 @@ import { sampleGraph } from '../graph/sample'
 import { encoderSample } from '../graph/encoderSample'
 import type { GraphData, Lens } from '../types/graph'
 import {
-  latestSnapshot,
-  loadSnapshot,
-  removeSnapshot,
+  resumeSnapshot,
+  startWorkspace,
+  workspaces,
   type PrereqSnapshot,
   type SnapshotMeta,
 } from '../lib/persistence'
@@ -107,9 +107,8 @@ export default function TargetPicker({
   const [selected, setSelected] = useState<number | null>(null)
   const [customTitle, setCustomTitle] = useState('')
   const [customLens, setCustomLens] = useState<Lens>('concept')
-  const [resume, setResume] = useState<SnapshotMeta | null>(() =>
-    latestSnapshot(),
-  )
+  const [recent, setRecent] = useState(workspaces.list)
+  const status = useSyncExternalStore(workspaces.subscribe, workspaces.getStatus)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const scrollRootRef = useRef<HTMLDivElement | null>(null)
   const [material] = useState(createMaterial)
@@ -170,24 +169,32 @@ export default function TargetPicker({
     const valid = material.confirm(revision, result, choice)
     if (!valid) return
     material.replace('')
+    startWorkspace()
     onConfirm(valid.candidate, valid.text, valid.candidates, valid.index, arxivUrl.trim() || undefined)
   }
 
-  const handleResumeClick = () => {
-    if (!resume) return
-    const snapshot = loadSnapshot(resume.key)
+  const handleResumeClick = (entry: SnapshotMeta) => {
+    let confirmed = false
+    if (entry.version === 1) {
+      const legacy = workspaces.load(entry.key)
+      if (legacy && workspaces.find(legacy).some(match => match.key !== entry.key)) {
+        confirmed = window.confirm('A matching workspace already exists. Import this backup as a separate copy?')
+        if (!confirmed) return
+      }
+    }
+    const snapshot = resumeSnapshot(entry.key, confirmed)
     if (snapshot) {
       material.replace('')
       onResume(snapshot)
     } else {
-      setResume(latestSnapshot())
+      setRecent(workspaces.list())
     }
   }
 
-  const handleClearResume = () => {
-    if (!resume) return
-    removeSnapshot(resume.key)
-    setResume(latestSnapshot())
+  const handleClearResume = (entry: SnapshotMeta) => {
+    if (!window.confirm(`Clear “${entry.target}” saved at ${formatTime(entry.updatedAt)}?`)) return
+    workspaces.remove(entry.key)
+    setRecent(workspaces.list())
   }
 
   const handleExtract = async () => {
@@ -322,37 +329,61 @@ export default function TargetPicker({
             // original language preserved · warnings under the input
           </p>
         </div>
-        {resume && (
-          <div className="panel mt-4 flex flex-wrap items-center gap-3 p-4">
+        {status.warnings.length > 0 && (
+          <div role="alert" className="panel mt-4 flex flex-wrap items-center gap-3 p-4 text-sm text-peach-300">
             <div className="min-w-0 flex-1">
-              <p className="text-xs text-mist-500">Continue where you left off</p>
-              <h2
-                className="mt-0.5 truncate text-sm font-semibold text-mist-100"
-                title={resume.target}
-              >
-                {resume.target}
-              </h2>
-              <p className="mt-1 text-xs text-mist-500">
-                {resume.nodeCount} nodes · updated {formatTime(resume.updatedAt)}
-              </p>
+              {status.warnings.map(code => <p key={code}>{{
+                unavailable: 'Browser storage is unavailable. Check site permissions.',
+                quota: 'Browser storage is full. Free up space to save your changes.',
+                corrupt: 'Some saved data is invalid or unsupported and has been ignored.',
+                conflict: 'Saved data conflicts with this workspace. No copy was overwritten.',
+                write: 'Could not verify the saved copy.',
+              }[code]}</p>)}
+              {status.unsaved && <p>Changes are still in memory. Retry before leaving.</p>}
             </div>
-            <div className="flex shrink-0 gap-2">
-              <button
-                type="button"
-                onClick={handleResumeClick}
-                className="btn btn-primary h-10 md:h-8"
-              >
-                Continue
-              </button>
-              <button
-                type="button"
-                onClick={handleClearResume}
-                className="btn btn-secondary h-10 md:h-8"
-              >
-                Clear
-              </button>
-            </div>
+            <button type="button" className="btn btn-secondary" onClick={() => {
+              workspaces.retry()
+              setRecent(workspaces.list())
+            }}>Retry</button>
           </div>
+        )}
+        {recent.length > 0 && (
+          <section aria-label="Recent workspaces" className="mt-4 max-h-64 overflow-y-auto">
+            <p className="text-xs text-mist-500">Recent workspaces · Starting a target or example creates a new copy.</p>
+            {recent.map(resume => (
+              <div key={resume.key} className="panel mt-2 flex flex-wrap items-center gap-3 p-4">
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs text-mist-500">{resume.version === 1 ? 'v1 backup · import a copy' : 'Continue where you left off'}</p>
+                  <h2
+                    className="mt-0.5 truncate text-sm font-semibold text-mist-100"
+                    title={resume.target}
+                  >
+                    {resume.target}
+                  </h2>
+                  <p className="mt-1 text-xs text-mist-500">
+                    {resume.graphMode} · {lensLabels[resume.lens]} · {resume.nodeCount} nodes · {formatTime(resume.updatedAt)}
+                    {' · '}{resume.digest} / {resume.key.slice(-6)}
+                  </p>
+                </div>
+                <div className="flex shrink-0 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleResumeClick(resume)}
+                    className="btn btn-primary h-10 md:h-8"
+                  >
+                    {resume.version === 1 ? 'Resume' : 'Continue'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleClearResume(resume)}
+                    className="btn btn-secondary h-10 md:h-8"
+                  >
+                    Clear
+                  </button>
+                </div>
+              </div>
+            ))}
+          </section>
         )}
         <div className="mt-4 grid gap-4 lg:mt-6 lg:grid-cols-[minmax(0,1.45fr)_minmax(300px,0.75fr)] lg:gap-6">
           <section className="flex min-w-0 flex-col gap-4">
@@ -662,6 +693,7 @@ export default function TargetPicker({
                 type="button"
                 onClick={() => {
                   material.replace('')
+                  startWorkspace()
                   onLoadSample(example.graph)
                 }}
                 className="panel p-4 text-left transition-colors hover:border-peach-300"

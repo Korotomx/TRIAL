@@ -1,13 +1,12 @@
 import { useEffect, useState } from 'react'
+import { workspaces } from './lib/persistence'
 import Canvas from './components/Canvas'
 
 export default function App() {
-  const [crt, setCrt] = useState(
-    () => window.localStorage.getItem('backward-crt') !== 'off',
-  )
+  const [crt, setCrt] = useState(workspaces.readCrt)
 
   useEffect(() => {
-    window.localStorage.setItem('backward-crt', crt ? 'on' : 'off')
+    workspaces.saveCrt(crt)
   }, [crt])
 
   return (
