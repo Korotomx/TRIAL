@@ -829,3 +829,15 @@ html[data-landing] .app-header .text-mist-500,
 html[data-landing] .app-header .text-mist-600 {
   color: var(--color-mist-300);
 }
+
+.hero-pointers {
+  position: absolute;
+  z-index: 3;
+  top: 18%;
+  right: 3%;
+  width: min(20%, 280px);
+  height: auto;
+  pointer-events: none;
+  color: var(--color-gold-400);
+  opacity: 0.55;
+}

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { HeroPointers } from './HeroPointers'
 import {
   apiErrorMessage,
   extractTargets,
@@ -253,6 +254,7 @@ export default function TargetPicker({
           aria-hidden="true"
           className="hero-art"
         />
+        <HeroPointers />
         <p className="hero-attribution pointer-events-none absolute bottom-5 left-4 z-10 md:left-6">
           After Van Gogh · The Starry Night · 1889 · Public domain
         </p>
