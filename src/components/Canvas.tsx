@@ -8,6 +8,10 @@ import {
   type ReactFlowInstance,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
+import { DEAD_END_STATUSES, INITIAL_NODE_CAP, MAX_TOP_UPS } from '../../functions/app/contract.ts'
+import { buildRequest, type ExpansionOptions } from '../graph/state/expand'
+import { invalidateChecks, merge } from '../graph/state/merge'
+import { nextTopUp } from '../graph/state/depth'
 import { layoutGraph, type GraphNodeFlow } from '../graph/layout'
 import { stateFixtureGraph } from '../graph/stateFixtures'
 import {
@@ -18,7 +22,6 @@ import {
 import type {
   DecompositionStatus,
   GraphData,
-  GraphEdge,
   GraphNode,
   Lens,
 } from '../types/graph'
@@ -59,16 +62,6 @@ import TargetPicker from './TargetPicker'
 const nodeTypes = { graphNode: GraphNodeCard }
 const edgeTypes = { routedEdge: RoutedEdge }
 
-const INITIAL_NODE_CAP = 20
-
-const DEAD_END_STATUSES: ReadonlySet<DecompositionStatus> = new Set([
-  'atomic_definition',
-  'atomic_fact',
-  'atomic_skill',
-  'unknown',
-  'insufficient_source',
-])
-
 const DEAD_END_REASONS: Partial<Record<DecompositionStatus, string>> = {
   atomic_definition: 'A definition or term. Splitting it further would only restate it.',
   atomic_fact: 'A single fact with no prerequisite structure to split.',
@@ -90,10 +83,6 @@ function buildGoalNode(candidate: TargetCandidate): GraphNode {
     mastery: 'unknown',
     childrenLoaded: false,
   }
-}
-
-function normalizeTitle(title: string): string {
-  return title.trim().toLowerCase().replace(/\s+/g, ' ')
 }
 
 function hasExternalChild(graph: GraphData, id: string): boolean {
@@ -148,7 +137,7 @@ function collectSubtree(graph: GraphData, rootId: string): Subtree {
 
 interface ExpandOutcome {
   graph: GraphData
-  mastery: Record<string, MasteryState>
+  changedEdges: string[]
   status: DecompositionStatus
   added: GraphNode[]
   childrenCount: number
@@ -389,166 +378,29 @@ export default function Canvas() {
 
   const expandOnce = async (
     g: GraphData,
-    baseMastery: Record<string, MasteryState>,
     id: string,
     paperTextForCall: string,
-    lensOverride?: Lens,
-    focus?: string,
-    mode?: 'plan' | 'children',
+    options: ExpansionOptions = {},
   ): Promise<ExpandOutcome> => {
-    const parent = g.nodes.find((n) => n.id === id)
-    if (!parent) throw new Error('node_not_found')
-    const res = await expandNode({
-        target: g.target,
-        node: {
-          id: parent.id,
-          title: parent.title,
-          oneLine: parent.oneLine,
-          whyNeeded: focus
-            ? `${parent.whyNeeded} Learner focus: ${focus}`
-            : parent.whyNeeded,
-          type: parent.type,
-          status: parent.status,
-        },
-        lens: lensOverride ?? g.lens,
-        ...(mode ? { mode } : {}),
-        maxChildren: 3,
-        paperText: paperTextForCall,
-        allowExternal: !strictSource,
-        externalUsed: g.nodes.filter((n) => n.external).length,
-        externalDepth: parent.externalDepth ?? 0,
-        figureCaptions: (g.figures ?? []).map((f) => ({ id: f.id, caption: f.caption })),
-        focus,
-      })
-
-      if (res.children.length === 0) {
-        return {
-          graph: {
-            ...g,
-            nodes: g.nodes.map((n) =>
-              n.id === id
-                ? {
-                    ...n,
-                    status: res.status,
-                    childrenLoaded: true,
-                    stopReason: res.stopReason,
-                    lenses: res.lenses,
-                    questions: res.questions,
-                    externalOnly: res.externalOnly ?? n.externalOnly,
-                  }
-                : n,
-            ),
-          },
-          mastery: baseMastery,
-          status: res.status,
-          added: [],
-          childrenCount: 0,
-          externalFallback: res.externalFallback,
-        }
-      }
-
-      const existingByTitle = new Map(
-        g.nodes.map((n) => [normalizeTitle(n.title), n.id]),
-      )
-      const idRemap = new Map<string, string>()
-      const newNodes: GraphNode[] = []
-      for (const child of res.children) {
-        const key = normalizeTitle(child.title)
-        const existingId = existingByTitle.get(key)
-        if (existingId) {
-          idRemap.set(child.id, existingId)
-          continue
-        }
-        const baseNode = {
-          id: child.id,
-          type: child.type,
-          title: child.title,
-          oneLine: child.oneLine,
-          whyNeeded: child.whyNeeded,
-          status: 'structured' as const,
-          confidence: child.confidence,
-          mastery: 'unknown' as const,
-          childrenLoaded: false,
-          ...(child.micro ? { micro: child.micro } : {}),
-          ...(child.main ? { main: true } : {}),
-        }
-        const newNode: GraphNode = child.external
-          ? {
-              ...baseNode,
-              source: null,
-              external: true,
-              sourceNote: child.sourceNote,
-              externalSources: child.externalSources ?? [],
-              externalDepth: (parent.externalDepth ?? 0) + 1,
-              illustrative: child.illustrative === true,
-            }
-          : {
-              ...baseNode,
-              source: child.source
-                ? {
-                    docId: 'paper',
-                    section: child.source.section || undefined,
-                    quote: child.source.quote,
-                    verified: child.source.verified,
-                    support: child.source.support,
-                    supportReason: child.source.supportReason,
-                  }
-                : null,
-            }
-        newNodes.push(newNode)
-        existingByTitle.set(key, newNode.id)
-        idRemap.set(child.id, newNode.id)
-      }
-
-      const edgeKeys = new Set(
-        g.edges.map((e) => `${e.from}|${e.to}|${e.type}`),
-      )
-      const edgeIds = new Set(g.edges.map((e) => e.id))
-      const newEdges: GraphEdge[] = []
-      for (const edge of res.edges) {
-        const from = idRemap.get(edge.from) ?? edge.from
-        const to = idRemap.get(edge.to) ?? edge.to
-        const key = `${from}|${to}|${edge.type}`
-        if (edgeKeys.has(key)) continue
-        edgeKeys.add(key)
-        let edgeId = edge.id
-        for (let suffix = 2; edgeIds.has(edgeId); suffix += 1) {
-          edgeId = `${edge.id}-${suffix}`
-        }
-        edgeIds.add(edgeId)
-        newEdges.push({ ...edge, id: edgeId, from, to })
-      }
-
-      return {
-      graph: {
-        ...g,
-        nodes: [
-          ...g.nodes.map((n) =>
-            n.id === id
-              ? {
-                  ...n,
-                  status: res.status,
-                  childrenLoaded: true,
-                  stopReason: res.stopReason,
-                  lenses: res.lenses,
-                  questions: res.questions,
-                  externalOnly: res.externalOnly ?? n.externalOnly,
-                }
-              : n,
-          ),
-          ...newNodes,
-        ],
-        edges: [...g.edges, ...newEdges],
-      },
-      mastery: {
-        ...Object.fromEntries(newNodes.map((n) => [n.id, 'unknown' as const])),
-        ...baseMastery,
-      },
+    const request = buildRequest(g, id, paperTextForCall, !strictSource, options)
+    const res = await expandNode(request)
+    return {
+      ...merge(g, res, {
+        mode: request.mode, remaining: options.remaining, allowExternal: request.allowExternal,
+      }),
       status: res.status,
-      added: newNodes,
       childrenCount: res.children.length,
       externalFallback: res.externalFallback,
     }
+  }
+
+  const applyExpansion = ({ graph, added, changedEdges }: ExpandOutcome) => {
+    setGraph(graph)
+    setMastery(prev => ({
+      ...prev, ...Object.fromEntries(added.map(n => [n.id, n.mastery])),
+    }))
+    setEdgeChecks(prev => invalidateChecks(prev, changedEdges))
+    setContradictionAcks(prev => invalidateChecks(prev, changedEdges))
   }
 
   const commitOutcome = (
@@ -557,8 +409,7 @@ export default function Canvas() {
     silent = false,
     externalExplain = false,
   ) => {
-    setGraph(outcome.graph)
-    setMastery(outcome.mastery)
+    applyExpansion(outcome)
     const firstMicro = outcome.added.find((n) => n.micro)
     if (firstMicro) {
       setMicroOverlayId(firstMicro.id)
@@ -581,7 +432,9 @@ export default function Canvas() {
     const explainFailed =
       externalExplain &&
       (outcome.childrenCount === 0 || outcome.externalFallback === 'empty')
-    if (outcome.added.length === 0) {
+    if (outcome.childrenCount && !outcome.added.length) {
+      showToast(outcome.changedEdges.length ? 'Updated existing evidence' : 'Reused existing prerequisites')
+    } else if (outcome.added.length === 0) {
       if (outcome.status === 'structured' && !explainFailed) {
         setEmptyExpandIds((prev) => new Set(prev).add(nodeId))
       }
@@ -621,26 +474,12 @@ export default function Canvas() {
     inflightRef.current = id
     setExpandingId(id)
     setExpandError(null)
-    if (externalExplain) {
-      setGraph((prev) =>
-        prev
-          ? {
-              ...prev,
-              nodes: prev.nodes.map((n) =>
-                n.id === id ? { ...n, externalExplainError: undefined } : n,
-              ),
-            }
-          : prev,
-      )
-    }
     try {
       const outcome = await expandOnce(
         graph,
-        mastery,
         id,
         paperTextRef.current,
-        lensOverride,
-        targeted,
+        { lens: lensOverride, focus: targeted },
       )
       let nextGraph = outcome.graph
       if (externalExplain) {
@@ -677,85 +516,31 @@ export default function Canvas() {
     inflightRef.current = 'initial'
     setExpandError(null)
     let g = startGraph
-    let m: Record<string, MasteryState> = Object.fromEntries(
-      startGraph.nodes.map((n) => [n.id, n.mastery]),
-    )
     let currentId = 'goal'
-    const depthFromGoal = (graph: GraphData) => {
-      const depth = new Map<string, number>([['goal', 0]])
-      let changed = true
-      while (changed) {
-        changed = false
-        for (const edge of graph.edges) {
-          const parentDepth = depth.get(edge.to)
-          if (parentDepth === undefined) continue
-          const next = parentDepth + 1
-          if ((depth.get(edge.from) ?? -1) < next) {
-            depth.set(edge.from, next)
-            changed = true
-          }
-        }
-      }
-      return depth
-    }
-
     try {
       setInitialStage('goal')
       setExpandingId('goal')
-      const planOutcome = await expandOnce(
-        g,
-        m,
-        'goal',
-        text,
-        undefined,
-        undefined,
-        'plan',
-      )
-      g = planOutcome.graph
-      m = planOutcome.mastery
-      setGraph(g)
-      setMastery(m)
-      if (
-        planOutcome.added.length === 0 ||
-        LOST_STATUSES.has(planOutcome.status)
-      ) {
-        return
-      }
+      const plan = await expandOnce(g, 'goal', text, { mode: 'plan' })
+      g = plan.graph
+      applyExpansion(plan)
+      if (!plan.added.length || LOST_STATUSES.has(plan.status)) return
 
-      // Guarantee at least three layers below the goal: expand the deepest
-      // frontier node until depth 3 (max two extra calls).
-      let depth = depthFromGoal(g)
-      let maxDepth = Math.max(0, ...depth.values())
-      let attempts = 0
-      while (
-        maxDepth < 3 &&
-        attempts < 2 &&
-        g.nodes.length < INITIAL_NODE_CAP
-      ) {
-        const deepest = [...g.nodes]
-          .filter(
-            (n) =>
-              !n.external &&
-              n.status === 'structured' &&
-              !n.childrenLoaded &&
-              (depth.get(n.id) ?? -1) === maxDepth,
-          )
-          .sort((a, b) => Number(b.main ?? false) - Number(a.main ?? false))[0]
-        if (!deepest) break
-        attempts += 1
-        currentId = deepest.id
+      const tried = new Set<string>()
+      let next = nextTopUp(g)
+      for (let i = 0; i < MAX_TOP_UPS && next.node; i++) {
+        currentId = next.node.id
+        tried.add(currentId)
         setInitialStage('child')
-        setExpandingId(deepest.id)
-        const outcome = await expandOnce(g, m, deepest.id, text)
+        setExpandingId(currentId)
+        const outcome = await expandOnce(
+          g, currentId, text, { remaining: INITIAL_NODE_CAP - g.nodes.length },
+        )
         g = outcome.graph
-        m = outcome.mastery
-        setGraph(g)
-        setMastery(m)
-        depth = depthFromGoal(g)
-        maxDepth = Math.max(0, ...depth.values())
+        applyExpansion(outcome)
+        next = nextTopUp(g, INITIAL_NODE_CAP - g.nodes.length, tried)
       }
-      if (maxDepth < 3) {
-        showToast('Only 2 layers found. Expand a node to go deeper.')
+      if (next.reason !== 'depth') {
+        showToast(`Found ${next.depth} prerequisite layers. Expand a node to go deeper.`)
       }
     } catch (err) {
       setExpandError({ nodeId: currentId, message: apiErrorMessage(err) })

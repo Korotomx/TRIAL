@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { isExpandResponse } from '../src/lib/api.ts'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
@@ -52,6 +53,7 @@ async function expand(output, judge = []) {
   const data = await response.json()
   assert.equal(response.status, 200)
   assert.equal(data.ok, true)
+  assert.ok(isExpandResponse(data, { node: parent, maxChildren: 3 }))
   return data
 }
 
@@ -143,14 +145,14 @@ async function expand(output, judge = []) {
   console.log('d) contested 支持/反对两支全部保留 ✓')
 }
 
-// e) unknown 不带 stopReason → 字段为 undefined，不报错
+// e) unknown 空结果由服务端补充停止原因
 {
   const data = await expand({ status: 'unknown', children: [], edges: [] })
   assert.equal(data.status, 'unknown')
-  assert.equal(data.stopReason, undefined)
+  assert.ok(data.stopReason.trim())
   assert.deepEqual(data.children, [])
   assert.deepEqual(data.edges, [])
-  console.log('e) unknown 无 stopReason → undefined，不报错 ✓')
+  console.log('e) unknown 空结果带停止原因 ✓')
 }
 
 // f) structured 时模型多给的 stopReason/lenses/questions 一律不返回

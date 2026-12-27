@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { isExpandResponse } from '../src/lib/api.ts'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
@@ -104,6 +105,7 @@ const response = await handler(request())
 const data = await response.json()
 assert.equal(response.status, 200)
 assert.equal(data.ok, true)
+assert.ok(isExpandResponse(data, { node: parent, mode: 'plan', maxChildren: 3 }))
 assert.equal(data.children.length, 4, 'all four plan nodes survive')
 assert.equal(data.edges.length, 4)
 const byTitle = new Map(data.children.map((c) => [c.title, c]))
@@ -170,7 +172,7 @@ const orphanEdge = new Map(orphaned.edges.map((e) => [e.from, e.to]))
 assert.equal(orphanEdge.get(e1.id), 'goal', 'first orphan reattaches to the goal')
 assert.equal(orphanEdge.get(e2.id), e1.id, 'deeper orphan keeps its surviving parent')
 
-// 2c. A non-string parent field invalidates that node instead of making it a root.
+// 2c. A non-string parent invalidates the plan instead of creating a root.
 planPayload = {
   status: 'structured',
   nodes: [
@@ -187,8 +189,7 @@ planPayload = {
   ],
 }
 const badParent = await (await handler(request())).json()
-assert.equal(badParent.children.length, 1)
-assert.equal(badParent.children[0].title, '合法根节点')
+assert.deepEqual(badParent, { ok: false, error: 'invalid_json' })
 
 // 3. Cyclic parent pointers are rejected.
 planPayload = {
@@ -255,6 +256,10 @@ const fallback = await handler(request())
 const fallbackData = await fallback.json()
 assert.equal(fallback.status, 200)
 assert.equal(fallbackData.children.length, 1)
+
+// A malformed plan cannot escape validation through a parallel children payload.
+planPayload = { ...planPayload, nodes: [PLAN.nodes[0], PLAN.nodes[0]] }
+assert.equal((await handler(request())).status, 400)
 
 globalThis.fetch = originalFetch
 console.log(`plan: all checks passed (judge calls: ${judgeCalls})`)

@@ -1,18 +1,10 @@
-export type NodeType =
-  | 'goal' | 'claim' | 'concept' | 'skill'
-  | 'evidence' | 'definition' | 'example'
-  | 'counterexample' | 'question' | 'external'
+import type {
+  DecompositionStatus, ExternalSource, FigureRef, GraphEdge, Lens, MicroData, NodeType, SUPPORT_VALUES,
+} from '../../functions/app/contract.ts'
 
-export type EdgeType =
-  | 'requires' | 'supports' | 'contradicts' | 'defines'
-  | 'exemplifies' | 'assumes' | 'derives' | 'precedes' | 'thematic'
-
-export type DecompositionStatus =
-  | 'structured' | 'atomic_definition' | 'atomic_fact'
-  | 'atomic_skill' | 'ill_structured' | 'contested'
-  | 'insufficient_source' | 'unknown'
-
-export type Lens = 'argument' | 'concept' | 'method' | 'chronology' | 'theme' | 'critique'
+export type {
+  DecompositionStatus, EdgeType, ExternalSource, FigureRef, GraphEdge, Lens, MicroData, NodeType,
+} from '../../functions/app/contract.ts'
 
 export interface SourceSpan {
   docId: string
@@ -21,33 +13,8 @@ export interface SourceSpan {
   quote: string
   /** Expand 返回：quote 已通过 paperText 子串 + 语义核验 */
   verified?: boolean
-  support?: 'yes' | 'partial' | 'no' | 'unchecked'
+  support?: (typeof SUPPORT_VALUES)[number]
   supportReason?: string
-}
-
-export interface FigureRef {
-  id: string
-  url: string
-  caption: string
-}
-
-export interface MicroData {
-  kind: 'figure' | 'svg' | 'template'
-  figureId?: string
-  caption: string
-  bullets: string[]
-  svg?: string
-}
-
-export interface ExternalSource {
-  title: string
-  url: string
-  kind: 'paper' | 'blog' | 'textbook' | 'docs'
-  trust: 'high' | 'medium' | 'low'
-  trustReason: string
-  reachable?: boolean
-  status?: number
-  checkedAt?: string
 }
 
 export interface GraphNode {
@@ -70,6 +37,7 @@ export interface GraphNode {
   mastery: 'unknown' | 'known' | 'learning' | 'skip'
   /** plan 模式标注的主线节点 */
   main?: boolean
+  frame?: boolean
   /** 由推导链自动完成；为 true 时 mastery 必为 known */
   derived?: boolean
   effortMin?: number
@@ -81,16 +49,6 @@ export interface GraphNode {
   externalOnly?: boolean
   /** 「补外部解释」失败时的常驻提示 */
   externalExplainError?: string
-}
-
-export interface GraphEdge {
-  id: string
-  from: string
-  to: string
-  type: EdgeType
-  warrant: string
-  confidence: number
-  required: boolean
 }
 
 export interface GraphData {
