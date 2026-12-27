@@ -73,7 +73,9 @@ export function isExpandResponse(data: unknown, input: ExpandInput): data is Exp
       !Array.isArray(data.edges) || !isVerificationSummary(data.verification)) return false
   const { children, edges, status, verification: v } = data
   if (data.externalDropped !== v.externalDropped) return false
-  const max = Math.min(MAX_CHILDREN, input.maxChildren ?? PREFERRED_CHILDREN)
+  const max = input.mode === 'plan'
+    ? MAX_CHILDREN
+    : Math.min(MAX_CHILDREN, input.maxChildren ?? PREFERRED_CHILDREN)
   if (children.length > max || edges.length > children.length ** 2 * EDGE_TYPES.length ||
       !children.every(isExpandChild) || !edges.every(isGraphEdge)) return false
   if (status === 'contested' && verifiedSides(data.parentId, children, edges).size < 2 && !data.stopReason) return false

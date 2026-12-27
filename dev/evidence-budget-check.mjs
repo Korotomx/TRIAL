@@ -51,9 +51,11 @@ for (const maxChildren of [5, 4]) test('four originals take priority within ' + 
   assert.equal(res.verification.external, maxChildren - 4)
   assert.equal(res.verification.budgetSkipped, 7 - maxChildren)
 })
-test('plan cap includes external and respects smaller explicit request', async () => {
-  const res = await run(plan([...original, ...external]), { maxChildren: 4 })
-  assert.deepEqual(res.children.map(c => c.title), ['a', 'b', 'c', 'd'])
+test('plan uses the hard cap of five regardless of smaller legacy maxChildren', async () => {
+  const full = await run(plan([...original, ...external]), { maxChildren: 4 })
+  assert.deepEqual(full.children.map(c => c.title), ['a', 'b', 'c', 'd', 'u'])
+  const legacy = await run(plan(original), { maxChildren: 3 })
+  assert.deepEqual(legacy.children.map(c => c.title), ['a', 'b', 'c', 'd'])
 })
 for (const [options, count] of [[{ externalUsed: 11 }, 1], [{ externalUsed: 12 }, 0],
   [{ externalDepth: 2 }, 0], [{ allowExternal: false }, 0]]) {
@@ -75,9 +77,10 @@ test('external depth accumulates through originals in a plan', async () => {
 const pro = { ...child('pro'), relation: relation('supports') }
 const con = { ...child('con'), edgeType: 'contradicts', required: false, warrant: 'Exception' }
 test('contested reserves both surviving sides', async () => {
-  const res = await run(plan([child('prior'), pro, con], 'contested'), { maxChildren: 2 })
-  assert.deepEqual(res.edges.map(e => e.type), ['supports', 'contradicts'])
-  assert.equal(res.edges[1].warrant, 'Exception')
+  const res = await run(plan(['p1', 'p2', 'p3', 'p4'].map(child).concat(pro, con), 'contested'))
+  assert.equal(res.children.length, 5)
+  assert.deepEqual(res.edges.map(e => e.type).filter(t => t !== 'requires'), ['supports', 'contradicts'])
+  assert.equal(res.edges.find(e => e.type === 'contradicts').warrant, 'Exception')
 })
 test('lost side is marked, survivor keeps type', async () => {
   const res = await run(plan([{ ...pro, source: bad.source }, con], 'contested'))
@@ -193,9 +196,11 @@ test('plan ill_structured retains guidance, filtered empty explains next action'
   assert.equal(empty.status, 'insufficient_source')
   assert.match(empty.stopReason, /核验.*补充/)
 })
-test('omitted limits default to three, explicit invalid values never do', async () => {
+test('omitted child limit defaults to three while plan keeps the hard cap', async () => {
   const res = await run(plan(original), { maxChildren: undefined })
-  assert.equal(res.children.length, 3)
+  assert.equal(res.children.length, 4)
+  const children = await run(batch(original), { maxChildren: undefined })
+  assert.equal(children.children.length, 3)
   for (const extra of [{ mode: null }, { maxChildren: 6 }, { externalDepth: -1 }, { externalUsed: 1.5 },
     { node: { ...goal, status: 'bad' } }, { lens: null }, { allowExternal: null }, { figureCaptions: [null] }]) {
     assert.deepEqual(await run(batch(original), extra), { ok: false, error: 'invalid_input' })

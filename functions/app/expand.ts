@@ -9,7 +9,7 @@ import {
   type ExpandInput, type ValidatedExternal,
 } from './validate.ts'
 import { GraphValidationError, validateBatch } from './validateGraph.ts'
-import { allocate, externalLimit } from './budget.ts'
+import { allocate, childLimit, externalLimit } from './budget.ts'
 import { verify } from './verification.ts'
 import { attachLinkChecks } from './externalLinks.ts'
 
@@ -80,7 +80,7 @@ export async function expand(request: Request, headers: Record<string, string>):
   }
   if (!input) return error('invalid_input')
   const allowExternal = externalLimit(input) > 0
-  const system = buildSystemPrompt(input.mode, input.maxChildren, allowExternal, input.focus)
+  const system = buildSystemPrompt(input.mode, childLimit(input), allowExternal, input.focus)
   const output = await generate(config, system, JSON.stringify({
     ...input, allowExternal, paperText: expandContext(input),
   }), { repair: true })

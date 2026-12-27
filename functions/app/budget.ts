@@ -4,16 +4,22 @@ import {
 } from './contract.ts'
 import type { Batch, Drops, ExpandInput } from './validate.ts'
 
+// Plan keeps its legacy multi-layer budget up to the hard cap; child
+// requests prefer the caller's tighter limit.
+export function childLimit(input: ExpandInput) {
+  return input.mode === 'plan' ? MAX_CHILDREN : Math.min(MAX_CHILDREN, input.maxChildren)
+}
+
 // Hints from the client can only tighten the stateless per-call ceiling.
 export function externalLimit(input: ExpandInput) {
   if (!input.allowExternal || input.externalDepth >= MAX_EXTERNAL_DEPTH) return 0
-  return Math.max(0, Math.min(input.maxChildren, MAX_EXTERNAL_CHILDREN, MAX_EXTERNAL_TOTAL - input.externalUsed))
+  return Math.max(0, Math.min(childLimit(input), MAX_EXTERNAL_CHILDREN, MAX_EXTERNAL_TOTAL - input.externalUsed))
 }
 
 // Every fallback starts only when the previous selection is empty. Count rejected
 // candidates once at the end, including descendants of an unaffordable ancestor.
 export function allocate(batch: Batch, input: ExpandInput, drops: Drops, contested = false): Batch {
-  const limit = Math.min(MAX_CHILDREN, input.maxChildren)
+  const limit = childLimit(input)
   const cap = externalLimit(input)
   const outgoing = new Map<string, GraphEdge[]>()
   for (const edge of batch.edges) {

@@ -103,7 +103,12 @@ async function fetchArxivFigures(arxivId: string): Promise<FigureRef[]> {
       continue
     }
     if (!response.ok) continue
-    const html = await response.text()
+    let html: string
+    try {
+      html = await response.text()
+    } catch {
+      continue
+    }
     const figures = parseArxivFigures(html, url)
     if (figures.length > 0) {
       figureCache.set(arxivId, { at: now, figures })
