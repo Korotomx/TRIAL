@@ -143,7 +143,6 @@ export default function MiniGraphPreview() {
       <div
         ref={stageRef}
         className="mini-graph mt-3"
-        data-swarm-zone="allow"
         aria-label="Preview of the prerequisite graph"
       >
         <div key={run} className="mini-graph-run">

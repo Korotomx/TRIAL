@@ -55,10 +55,6 @@ import EvidenceDrawer, { EvidencePopover } from './EvidenceDrawer'
 import NodeActionMenu from './NodeActionMenu'
 import DetailBar from './DetailBar'
 import TargetPicker from './TargetPicker'
-import GraphBuildScaffold from './GraphBuildScaffold'
-import { swarm } from '../lib/swarm'
-import { planFromContainer, toBuildRect } from '../lib/swarmPlan'
-import { SWARM_TIMING } from '../lib/swarmTiming'
 
 const nodeTypes = { graphNode: GraphNodeCard }
 const edgeTypes = { routedEdge: RoutedEdge }
@@ -205,11 +201,6 @@ export default function Canvas() {
   }, [])
 
   const [allNodes, setAllNodes] = useState<GraphNodeFlow[]>([])
-  const [graphBuild, setGraphBuild] = useState<'idle' | 'building' | 'done'>('idle')
-  const graphScaffoldRef = useRef<HTMLDivElement | null>(null)
-  const prevNodeIdsRef = useRef<Set<string>>(new Set())
-  const flashArmedRef = useRef(false)
-  const allNodesRef = useRef<GraphNodeFlow[]>([])
   const [allEdges, setAllEdges] = useState<Edge[]>([])
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
   const [evidenceNodeId, setEvidenceNodeId] = useState<string | null>(null)
@@ -285,74 +276,6 @@ export default function Canvas() {
       cancelled = true
     }
   }, [graph])
-
-  useEffect(() => {
-    allNodesRef.current = allNodes
-  }, [allNodes])
-
-  useEffect(() => {
-    if (graphBuild !== 'building') return
-    let cancelled = false
-    const raf = requestAnimationFrame(() => {
-      const el = graphScaffoldRef.current
-      if (!el || !swarm.isEnabled()) {
-        if (!cancelled) setGraphBuild('done')
-        return
-      }
-      void swarm
-        .build(
-          planFromContainer(el, {
-            id: 'graph',
-            label: 'Drawing the prerequisite tree',
-            minDurationMs: SWARM_TIMING.GRAPH_REVEAL_MS,
-          }),
-        )
-        .then(() => {
-          if (cancelled) return
-          setGraphBuild('done')
-          requestAnimationFrame(() => {
-            swarm.release('graph')
-            const nodes = [
-              ...document.querySelectorAll<HTMLElement>('.react-flow__node'),
-            ]
-            if (nodes.length > 0) {
-              swarm.flash(
-                nodes.map((node) => toBuildRect(node.getBoundingClientRect())),
-                SWARM_TIMING.GRAPH_FLASH_MS,
-              )
-            }
-            prevNodeIdsRef.current = new Set(
-              allNodesRef.current.map((node) => node.id),
-            )
-            flashArmedRef.current = true
-          })
-        })
-    })
-    return () => {
-      cancelled = true
-      cancelAnimationFrame(raf)
-    }
-  }, [graphBuild])
-
-  useEffect(() => {
-    if (graphBuild !== 'done' || !flashArmedRef.current || !swarm.isEnabled()) {
-      return
-    }
-    const previous = prevNodeIdsRef.current
-    const added = allNodes.filter((node) => !previous.has(node.id))
-    prevNodeIdsRef.current = new Set(allNodes.map((node) => node.id))
-    if (added.length === 0) return
-    const raf = requestAnimationFrame(() => {
-      const rects = added.flatMap((node) => {
-        const el = document.querySelector<HTMLElement>(
-          `.react-flow__node[data-id="${window.CSS.escape(node.id)}"]`,
-        )
-        return el ? [toBuildRect(el.getBoundingClientRect())] : []
-      })
-      if (rects.length > 0) swarm.flash(rects, SWARM_TIMING.GRAPH_FLASH_MS)
-    })
-    return () => cancelAnimationFrame(raf)
-  }, [allNodes, graphBuild])
 
   useEffect(() => {
     if (selectedNodeId && !visibleIds.has(selectedNodeId)) {
@@ -897,9 +820,6 @@ export default function Canvas() {
     setEmptyExpandIds(new Set())
     setRefineLens({})
     setToast(null)
-    prevNodeIdsRef.current = new Set()
-    flashArmedRef.current = false
-    setGraphBuild(swarm.isEnabled() ? 'building' : 'done')
 
     const start = async () => {
       let initialGraph = nextGraph
@@ -949,9 +869,6 @@ export default function Canvas() {
     setEmptyExpandIds(new Set())
     setRefineLens({})
     setToast(null)
-    prevNodeIdsRef.current = new Set()
-    flashArmedRef.current = false
-    setGraphBuild(swarm.isEnabled() ? 'building' : 'done')
     void runInitialExpansion(nextGraph, paperTextRef.current)
   }
 
@@ -989,10 +906,6 @@ export default function Canvas() {
     setEmptyExpandIds(new Set())
     setRefineLens({})
     setToast(null)
-    prevNodeIdsRef.current = new Set()
-    flashArmedRef.current = false
-    setGraphBuild('idle')
-    swarm.release()
   }
 
   const handleLoadSample = (nextGraph: GraphData) => {
@@ -1015,9 +928,6 @@ export default function Canvas() {
     setEmptyExpandIds(new Set())
     setRefineLens({})
     setToast(null)
-    prevNodeIdsRef.current = new Set()
-    flashArmedRef.current = false
-    setGraphBuild(swarm.isEnabled() ? 'building' : 'done')
   }
 
   const handleResume = (snapshot: PrereqSnapshot) => {
@@ -1042,9 +952,6 @@ export default function Canvas() {
     setEmptyExpandIds(new Set())
     setRefineLens({})
     setToast(null)
-    prevNodeIdsRef.current = new Set()
-    flashArmedRef.current = false
-    setGraphBuild(swarm.isEnabled() ? 'building' : 'done')
   }
 
   const updateEvidencePos = useCallback(() => {
@@ -1495,12 +1402,7 @@ export default function Canvas() {
         </div>
       )}
       <div ref={canvasWrapRef} className="relative min-h-0 flex-1">
-        <div
-          className={`dark graph-stage absolute inset-0 overflow-hidden rounded-xl border border-ink-800 bg-ink-950 ${
-            graphBuild === 'building' ? 'is-building' : ''
-          }`}
-          data-graph-build={graphBuild}
-        >
+        <div className="dark absolute inset-0 overflow-hidden rounded-xl border border-ink-800 bg-ink-950">
           <div
             className="pointer-events-none absolute inset-0 z-0 bg-[radial-gradient(ellipse_70%_50%_at_50%_10%,rgb(232_182_156_/_0.05),transparent_70%)]"
             aria-hidden="true"
@@ -1528,15 +1430,10 @@ Pinch to zoom · drag to pan
               <span className="inline-block h-px w-5 border-t border-dotted border-danger-400" /> Contradiction
             </span>
           </div>
-          {graphBuild === 'building' && (
-            <GraphBuildScaffold containerRef={graphScaffoldRef} />
-          )}
           {allNodes.length === 0 ? (
-            graphBuild === 'building' ? null : (
-              <div className="flex h-full items-center justify-center">
-                <p className="text-sm text-mist-500">Laying out the graph…</p>
-              </div>
-            )
+            <div className="flex h-full items-center justify-center">
+              <p className="text-sm text-mist-500">Laying out the graph…</p>
+            </div>
           ) : (
             <ReactFlow
               nodes={displayNodes}

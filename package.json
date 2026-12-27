@@ -22,7 +22,7 @@
     "check:figures": "node dev/figures-check.mjs",
     "check:micro": "node dev/micro-check.mjs",
     "smoke:live": "node dev/live-smoke.mjs",
-    "check:swarm": "node dev/swarm-check.mjs",
+    "check:ui": "node dev/ui-check.mjs",
     "check:plan": "node dev/plan-check.mjs",
     "check:rate": "node dev/rate-limit-check.mjs",
     "check:frame": "node dev/frame-check.mjs"

@@ -145,9 +145,11 @@ npm run check:frame    # explanation-frame fallback
 npm run check:verify   # citation verification
 npm run check:expand   # main expansion path
 npm run check:rate     # rate limiting
-npm run check:swarm    # frontend interactions (CDP)
+npm run check:ui       # mini graph, 390px layout and reduced motion (CDP)
 npm run smoke:live     # public smoke test
 ```
+
+Run `npm run check:ui` on Windows with Google Chrome installed and the local dev server running at `http://localhost:5173/` (override with `UI_URL`).
 
 `dev/live-e2e.mjs` requires a **headed** Chrome instance, as the Qoder gateway blocks headless browsers.
 

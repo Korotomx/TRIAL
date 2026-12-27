@@ -20,11 +20,6 @@ import {
 import ExpandableText from './ExpandableText'
 import MiniGraphPreview from './MiniGraphPreview'
 import CapabilityChips from './CapabilityChips'
-import BuildScaffold from './BuildScaffold'
-import { useSwarmScrollReveal } from '../hooks/useSwarmScrollReveal'
-import { swarm } from '../lib/swarm'
-import { planFromContainer } from '../lib/swarmPlan'
-import { SWARM_TIMING } from '../lib/swarmTiming'
 import { extractTextFromFile } from '../lib/pdfExtract'
 
 import { MAX_MATERIAL_CHARS } from '../lib/fileText'
@@ -115,10 +110,7 @@ export default function TargetPicker({
   )
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const scrollRootRef = useRef<HTMLDivElement | null>(null)
-  const resultsScaffoldRef = useRef<HTMLDivElement | null>(null)
   const requestIdRef = useRef(0)
-  const [building, setBuilding] = useState(false)
-  const [buildingSwarm, setBuildingSwarm] = useState(false)
   const [fileBusy, setFileBusy] = useState(false)
   const [fileDragging, setFileDragging] = useState(false)
   const [fileError, setFileError] = useState<string | null>(null)
@@ -184,56 +176,21 @@ export default function TargetPicker({
     if (loading) return
     const requestId = requestIdRef.current + 1
     requestIdRef.current = requestId
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    const useSwarm = swarm.isEnabled()
-    const animate = !reduced && useSwarm
     setLoading(true)
-    setBuilding(animate)
-    setBuildingSwarm(useSwarm)
     setError(null)
     setResult(null)
     setSelected(null)
 
-    let buildPromise: Promise<void> = Promise.resolve()
-    if (animate) {
-      await new Promise<void>((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-      )
-      const scaffold = resultsScaffoldRef.current
-      if (scaffold) {
-        scaffold.scrollIntoView({ block: 'center' })
-        buildPromise = useSwarm
-          ? swarm.build(
-              planFromContainer(scaffold, {
-                id: 'results',
-                label: 'Drawing candidate cards',
-                minDurationMs: SWARM_TIMING.RESULTS_REVEAL_MS,
-              }),
-            )
-          : new Promise<void>((resolve) => {
-              window.setTimeout(resolve, 1900)
-            })
-      }
-    }
-
     try {
       const res = await extractTargets(text)
-      await buildPromise
       if (requestIdRef.current !== requestId) return
       setResult(res)
     } catch (err) {
-      await buildPromise
       if (requestIdRef.current === requestId) setError(apiErrorMessage(err))
     } finally {
-      if (requestIdRef.current === requestId) {
-        setLoading(false)
-        setBuilding(false)
-      }
-      requestAnimationFrame(() => swarm.release('results'))
+      if (requestIdRef.current === requestId) setLoading(false)
     }
   }
-
-  useSwarmScrollReveal(scrollRootRef)
 
   useEffect(() => {
     document.documentElement.dataset.landing = '1'
@@ -261,7 +218,6 @@ export default function TargetPicker({
   useEffect(() => {
     return () => {
       requestIdRef.current += 1
-      swarm.release('results')
     }
   }, [])
 
@@ -383,7 +339,7 @@ export default function TargetPicker({
         )}
         <div className="mt-4 grid gap-4 lg:mt-6 lg:grid-cols-[minmax(0,1.45fr)_minmax(300px,0.75fr)] lg:gap-6">
           <section className="flex min-w-0 flex-col gap-4">
-        <div className="panel p-4 md:p-5" data-swarm-reveal>
+        <div className="panel p-4 md:p-5">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3 border-b border-ink-700 pb-3">
             <div className="flex items-center gap-2">
               <span className="h-2 w-2 bg-peach-300" aria-hidden="true" />
@@ -513,14 +469,6 @@ export default function TargetPicker({
             </div>
           </details>
         </div>
-
-        {building && (
-          <BuildScaffold
-            containerRef={resultsScaffoldRef}
-            cards={3}
-            swarm={buildingSwarm}
-          />
-        )}
 
         {error && (
           <div className="flex items-center justify-between gap-3 rounded-lg border border-danger-400/40 bg-danger-400/10 p-3 text-sm text-danger-400">
@@ -696,7 +644,6 @@ export default function TargetPicker({
         <details
           id="examples"
           className="mt-8 border border-ink-700 bg-ink-900/40 px-3 py-2"
-          data-swarm-reveal
         >
           <summary className="cursor-pointer py-1 font-mono text-[10px] uppercase tracking-[0.14em] text-mist-500">
             // Built-in examples (no API) · {builtInExamples.length}
