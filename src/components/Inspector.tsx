@@ -101,7 +101,7 @@ export function MasteryButtons({ node, graph, value, derived, steps, onMark }: {
           </button>
           {!goal && (
             <>
-              <button type="button" className="btn btn-secondary h-9"
+              <button type="button" className="btn btn-secondary h-9" disabled={needsStep}
                 onClick={() => onMark(value === 'learning' ? 'unknown' : 'learning', step)}>
                 {value === 'learning' ? 'Stop learning' : 'Learning'}
               </button>

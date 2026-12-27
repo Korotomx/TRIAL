@@ -49,6 +49,11 @@ function commit(state: Timeline, present: Present): Timeline {
 function restore(state: Timeline, reset: boolean): Timeline {
   if (reset) {
     if (state.beforeReset && !state.past.length) return state
+    const pristine = state.present.graph === state.initial && !state.past.length &&
+      !Object.keys(state.present.manualMastery).length &&
+      !Object.keys(state.present.edgeChecks).length &&
+      !Object.keys(state.present.contradictionAcks).length
+    if (pristine) return state
     return { initial: state.initial, present: empty(state.initial), past: [], beforeReset: state.present }
   }
   const previous = state.past.at(-1) ?? state.beforeReset

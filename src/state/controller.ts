@@ -161,12 +161,14 @@ export function createController(
   }
   function undo() {
     interrupt()
-    publish({ ...history.pop(), operation: idle(), report: interruptedReport() })
+    const report = state.operation.status === 'failed' ? null : interruptedReport()
+    publish({ ...history.pop(), operation: idle(), report })
   }
   function reset() {
     interrupt()
     history = []
-    publish({ ...fresh(baseline), drafts: {}, operation: idle(), report: interruptedReport() })
+    const report = state.operation.status === 'failed' ? null : interruptedReport()
+    publish({ ...fresh(baseline), drafts: {}, operation: idle(), report })
   }
 
   function makeRequest({ stage, intent }: Step) {

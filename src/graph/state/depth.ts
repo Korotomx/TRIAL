@@ -46,14 +46,31 @@ export function nextTopUp(
   mastery: Readonly<Record<string, GraphNode['mastery']>> = {},
 ): Decision {
   const distances = depthFromGoal(graph)
+  const suppressed = new Set<string>()
+  const queue: string[] = []
+  for (const candidate of graph.nodes) {
+    const mark = mastery[candidate.id] ?? candidate.mastery
+    if (mark === 'known' || mark === 'skip') {
+      suppressed.add(candidate.id)
+      queue.push(candidate.id)
+    }
+  }
+  while (queue.length) {
+    const id = queue.pop()!
+    for (const edge of graph.edges) {
+      if (edge.to === id && isPrerequisiteEdge(edge) && !suppressed.has(edge.from)) {
+        suppressed.add(edge.from)
+        queue.push(edge.from)
+      }
+    }
+  }
   let depth = 0
   let node: GraphNode | undefined
   for (const candidate of graph.nodes) {
     const d = distances.get(candidate.id)
     if (d === undefined) continue
-    const mark = mastery[candidate.id] ?? candidate.mastery
     if (candidate.external || candidate.childrenLoaded || candidate.status !== 'structured' ||
-        candidate.type === 'goal' || mark === 'known' || mark === 'skip') continue
+        candidate.type === 'goal' || suppressed.has(candidate.id)) continue
     depth = Math.max(depth, d)
     if (tried.has(candidate.id)) continue
     const best = node ? distances.get(node.id)! : -1
