@@ -59,8 +59,9 @@ export function HeroPointers() {
     <svg ref={svg} className="hero-pointers" viewBox="0 0 230 164" aria-hidden="true" focusable="false">
       {routes.map(({ x, y, dx, dy }) => (
         <g key={x} transform={`translate(${x} ${y})`} opacity="0">
-          <line x2={dx} y2={dy} stroke="currentColor" opacity=".6" vectorEffect="non-scaling-stroke" />
-          <path d="M0 0 5 15 8 9 15 6Z" fill="currentColor" />
+          <line x2={dx} y2={dy} stroke="#0b0a08" strokeWidth="4" opacity=".7" vectorEffect="non-scaling-stroke" />
+          <line x2={dx} y2={dy} stroke="currentColor" strokeWidth="1.8" vectorEffect="non-scaling-stroke" />
+          <path d="M0 0 7 23 11 13 22 9Z" fill="currentColor" stroke="#0b0a08" strokeWidth="1.5" strokeLinejoin="round" />
         </g>
       ))}
     </svg>

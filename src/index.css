@@ -833,13 +833,14 @@ html[data-landing] .app-header .text-mist-600 {
 .hero-pointers {
   position: absolute;
   z-index: 3;
-  top: 18%;
-  right: 3%;
-  width: min(20%, 280px);
+  bottom: 9%;
+  left: 5%;
+  width: min(26%, 360px);
   height: auto;
   pointer-events: none;
-  color: var(--color-gold-400);
-  opacity: 0.55;
+  color: #ffe08a;
+  opacity: 0.95;
+  filter: drop-shadow(0 2px 4px rgb(0 0 0 / 0.85));
 }
 
 /* Study Plan */
