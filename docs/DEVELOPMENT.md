@@ -6,7 +6,7 @@ is for development, self-hosting, and running the checks.
 
 ## Local setup
 
-Requires **Node 20.19+ or 22.12+** and [Deno](https://docs.deno.com/runtime/getting_started/installation/).
+Requires **Node 22.18+** (the checks import `.ts` files directly via Node's built-in type stripping) and [Deno](https://docs.deno.com/runtime/getting_started/installation/).
 
 ```bash
 npm ci
@@ -33,7 +33,7 @@ npm run check       # 22 isolated offline Node checks, aggregated exit code
 npm run build       # typecheck + production bundle
 ```
 
-CI runs the same three commands on Node 20 and 22. Individual checks:
+CI runs the same three commands on Node 22 and 24. Individual checks:
 
 ```bash
 npm run check:controller      # session cancellation, exact retries, material revisions, initial depth

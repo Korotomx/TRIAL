@@ -113,7 +113,7 @@ Backward is an online web app: a static React build plus a Deno function. To run
 3. Configure the secrets below, then verify `/functions/v1/app/health`, `/targets`, and `/expand`.
 4. Open the public URL in a private window and check the layout at 390px width.
 
-Detailed deploy notes and rollback history live in [DEPLOY.md](DEPLOY.md). Manual local development (Node 20.19+ / 22.12+, Deno, `.env`, tests) is in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+Detailed deploy notes and rollback history live in [DEPLOY.md](DEPLOY.md). Manual local development (Node 22.18+, Deno, `.env`, tests) is in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ### Configuration
 
