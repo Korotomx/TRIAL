@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b",
-    "check": "node -e \"const {spawnSync} = require('node:child_process'); for (const name of 'controller derivation evidence-budget examples export external figures file-text frame frontier graph-safety hero-pointers integration layout learning-state micro plan rate-limit states targets verify'.split(' ')) { const run = spawnSync(process.execPath, ['dev/' + name + '-check.mjs'], {stdio:'inherit'}); if (run.status !== 0) { console.error(name, run.error || run.signal || run.status); process.exitCode = 1 } }\"",
+    "check": "node -e \"const {spawnSync} = require('node:child_process'); for (const name of 'controller derivation evidence-budget examples export external figures file-text frame frontier graph-safety hero-pointers integration layout learning-state micro persistence plan rate-limit states targets verify'.split(' ')) { const run = spawnSync(process.execPath, ['dev/' + name + '-check.mjs'], {stdio:'inherit'}); if (run.status !== 0) { console.error(name, run.error || run.signal || run.status); process.exitCode = 1 } }\"",
     "preview": "vite preview",
     "check:controller": "node dev/controller-check.mjs",
     "check:learning-state": "node dev/learning-state-check.mjs",
