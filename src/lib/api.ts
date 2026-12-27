@@ -27,18 +27,20 @@ export class ApiError extends Error {
 const TIMEOUT_MS = 60_000
 
 async function postJson<T>(
-  path: string, body: unknown, valid: (value: unknown) => value is T,
+  path: string, body: unknown, valid: (value: unknown) => value is T, signal?: AbortSignal,
 ): Promise<T> {
+  const timeout = AbortSignal.timeout(TIMEOUT_MS)
+  const cancellation = signal ? AbortSignal.any([signal, timeout]) : timeout
   let response: Response
   try {
     response = await fetch(path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: cancellation,
     })
   } catch {
-    throw new ApiError('network_error')
+    throw new ApiError(signal?.aborted ? 'cancelled' : 'network_error')
   }
 
   let data: unknown = null
@@ -47,6 +49,7 @@ async function postJson<T>(
   } catch {
     data = null
   }
+  if (cancellation.aborted) throw new ApiError(signal?.aborted ? 'cancelled' : 'network_error')
   if (!response.ok) {
     const code = isRecord(data) && typeof data.error === 'string' ? data.error : `http_${response.status}`
     throw new ApiError(code)
@@ -109,8 +112,8 @@ export function isExpandResponse(data: unknown, input: ExpandInput): data is Exp
   }
 }
 
-export function extractTargets(paperText: string): Promise<TargetsResponse> {
-  return postJson('/functions/v1/app/targets', { paperText }, isTargetsResponse)
+export function extractTargets(paperText: string, signal?: AbortSignal): Promise<TargetsResponse> {
+  return postJson('/functions/v1/app/targets', { paperText }, isTargetsResponse, signal)
 }
 
 function validRelations(order: string[], children: ExpandChild[], edges: GraphEdge[], initialDepth: number) {
@@ -140,13 +143,13 @@ function validRelations(order: string[], children: ExpandChild[], edges: GraphEd
   return true
 }
 
-export function expandNode(input: ExpandInput): Promise<ExpandResponse> {
+export function expandNode(input: ExpandInput, signal?: AbortSignal): Promise<ExpandResponse> {
   // Figures without a caption remain displayable but supply no model context.
   const figureCaptions = Array.isArray(input.figureCaptions)
     ? input.figureCaptions.filter(f => typeof f?.caption !== 'string' || f.caption.trim())
     : input.figureCaptions
   return postJson('/functions/v1/app/expand', { ...input, figureCaptions },
-    (data): data is ExpandResponse => isExpandResponse(data, input))
+    (data): data is ExpandResponse => isExpandResponse(data, input), signal)
 }
 
 export interface FiguresResponse {
@@ -155,12 +158,12 @@ export interface FiguresResponse {
   figures: FigureRef[]
 }
 
-export function fetchFigures(arxivUrl: string): Promise<FiguresResponse> {
+export function fetchFigures(arxivUrl: string, signal?: AbortSignal): Promise<FiguresResponse> {
   return postJson('/functions/v1/app/figures', { arxivUrl }, (data): data is FiguresResponse =>
     isRecord(data) && isNonEmptyString(data.arxivId) && Array.isArray(data.figures) &&
     data.figures.length <= MAX_FIGURES && data.figures.every(f => isRecord(f) &&
       withinLimit(f.id, MAX_FIGURE_ID_CHARS) && typeof f.url === 'string' && /^https?:\/\//i.test(f.url) &&
-      typeof f.caption === 'string' && f.caption.length <= MAX_CAPTION_CHARS))
+      typeof f.caption === 'string' && f.caption.length <= MAX_CAPTION_CHARS), signal)
 }
 
 const ERROR_MESSAGES: Record<string, string> = {
@@ -169,6 +172,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   invalid_response: 'The response was invalid. Your graph is unchanged.',
   invalid_input: 'Invalid input. Check the material and try again.',
   invalid_json: 'The model returned malformed JSON. Try again.',
+  cancelled: 'Request cancelled.',
   network_error: 'Network request failed or timed out. Try again.',
   rate_limited: '请求太频繁，请稍后再试',
   busy: '服务繁忙，请稍后再试',
