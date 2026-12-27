@@ -7,7 +7,7 @@ export function availableActions(state: Workspace, id: string) {
   const busy = operation.status !== 'idle' && operation.status !== 'failed'
   const expanding = busy && operation.intent.parent === id
   const live = mode === 'live'
-  const eligible = !!node && live && !busy && !node.external
+  const eligible = !!node && live && !busy && !node.external && !node.frame
   const needsLens = node?.status === 'ill_structured'
   const incoming = graph?.edges.filter(e => e.to === id) ?? []
   const external = graph?.nodes.filter(n => n.external) ?? []

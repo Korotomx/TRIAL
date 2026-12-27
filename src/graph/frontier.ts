@@ -1,5 +1,6 @@
-import { isDerivationEdge, isPrerequisiteEdge } from '../../functions/app/contract.ts'
+import { isFrameRelation, isPrerequisiteEdge } from '../../functions/app/contract.ts'
 import { validateGraph } from '../../functions/app/validateGraph.ts'
+import { canDeriveEdge, canToggleStep } from './derivation.ts'
 import type { GraphData, GraphEdge, GraphNode } from '../types/graph'
 
 type Flags = Readonly<Record<string, boolean>>
@@ -18,6 +19,7 @@ export interface PlanRelation {
   kind: 'frame' | 'learning' | 'context'
   verification: 'verified' | 'partial' | 'unchecked' | 'external' | 'unsupported'
   checkable: boolean
+  toggleable: boolean
   checked: boolean
   acknowledged: boolean
 }
@@ -84,17 +86,21 @@ export function selectFrontier(graph: GraphData, state: LearningProjection = {})
       depth: -1, incoming: [], outgoing: [], blockers: [], issue: null, canTrace: false,
     })
   }
+  const nodeMap = new Map(graph.nodes.map(n => [n.id, n]))
+  const masteryMap = Object.fromEntries([...rows].map(([id, row]) => [id, row.mastery]))
+  const checks = state.edgeChecks ?? {}
   for (const edge of [...graph.edges].sort((a, b) => compare(a.id, b.id))) {
     const source = rows.get(edge.from)!
     const target = rows.get(edge.to)!
     const from = source.node
     const to = target.node
-    const frame = edge.frame || from.frame || to.frame
+    const frame = isFrameRelation(edge, from, to)
+    const checkable = canDeriveEdge(edge, nodeMap)
     const relation: PlanRelation = {
       edge, from, to, verification: verification(from),
-      kind: frame ? 'frame' : isPrerequisiteEdge(edge) ? 'learning' : 'context',
-      checkable: !frame && isDerivationEdge(edge) &&
-        !(to.status === 'insufficient_source' && edge.type === 'supports' && !edge.required),
+      kind: frame ? 'frame' : isPrerequisiteEdge(edge, from, to) ? 'learning' : 'context',
+      checkable,
+      toggleable: checkable && canToggleStep(edge, masteryMap, checks),
       checked: state.edgeChecks?.[edge.id] === true,
       acknowledged: state.contradictionAcks?.[edge.id] === true,
     }

@@ -27,7 +27,9 @@ function longestPaths(graph: GraphData, weight: (edge: GraphEdge) => number | un
 }
 
 export function depthFromGoal(graph: GraphData) {
-  return longestPaths(graph, edge => isPrerequisiteEdge(edge) ? 1 : undefined)
+  const byId = new Map(graph.nodes.map(n => [n.id, n]))
+  return longestPaths(graph, edge =>
+    isPrerequisiteEdge(edge, byId.get(edge.from), byId.get(edge.to)) ? 1 : undefined)
 }
 
 export function externalDepths(graph: GraphData) {
@@ -46,6 +48,7 @@ export function nextTopUp(
   mastery: Readonly<Record<string, GraphNode['mastery']>> = {},
 ): Decision {
   const distances = depthFromGoal(graph)
+  const byId = new Map(graph.nodes.map(n => [n.id, n]))
   const suppressed = new Set<string>()
   const queue: string[] = []
   for (const candidate of graph.nodes) {
@@ -58,7 +61,8 @@ export function nextTopUp(
   while (queue.length) {
     const id = queue.pop()!
     for (const edge of graph.edges) {
-      if (edge.to === id && isPrerequisiteEdge(edge) && !suppressed.has(edge.from)) {
+      if (edge.to === id && isPrerequisiteEdge(edge, byId.get(edge.from), byId.get(edge.to)) &&
+          !suppressed.has(edge.from)) {
         suppressed.add(edge.from)
         queue.push(edge.from)
       }

@@ -151,19 +151,24 @@ export function isParentRelation(value: unknown): value is ParentRelation & Reco
 }
 
 type Relation = Pick<GraphEdge, 'type' | 'required' | 'frame'>
+type Frameable = { frame?: boolean } | undefined
 
-export function isFreeEdge(edge: Relation): boolean {
-  return edge.frame === true || edge.type === 'supports' || edge.type === 'contradicts' ||
+export function isFrameRelation(edge: Relation, from?: Frameable, to?: Frameable): boolean {
+  return edge.frame === true || from?.frame === true || to?.frame === true
+}
+
+export function isFreeEdge(edge: Relation, from?: Frameable, to?: Frameable): boolean {
+  return isFrameRelation(edge, from, to) || edge.type === 'supports' || edge.type === 'contradicts' ||
     edge.type === 'exemplifies' || edge.type === 'thematic' ||
     (edge.type !== 'requires' && !edge.required)
 }
 
-export function isPrerequisiteEdge(edge: Relation): boolean {
-  return !isFreeEdge(edge)
+export function isPrerequisiteEdge(edge: Relation, from?: Frameable, to?: Frameable): boolean {
+  return !isFreeEdge(edge, from, to)
 }
 
-export function isDerivationEdge(edge: Relation): boolean {
-  return !edge.frame && (edge.type === 'requires' || edge.type === 'supports')
+export function isDerivationEdge(edge: Relation, from?: Frameable, to?: Frameable): boolean {
+  return !isFrameRelation(edge, from, to) && (edge.type === 'requires' || edge.type === 'supports')
 }
 
 export function isGraphEdge(edge: unknown): edge is GraphEdge {

@@ -52,16 +52,16 @@ export function expansionState(graph: GraphData, node: GraphNode) {
   return incoming ? 'partial' : 'unattempted'
 }
 
-function canDerive(edge: GraphEdge, nodes: Map<string, GraphNode>) {
+export function canDeriveEdge(edge: GraphEdge, nodes: Map<string, GraphNode>) {
   const parent = nodes.get(edge.to)
   const child = nodes.get(edge.from)
-  return !!parent && !!child && isDerivationEdge(edge) && !child.frame && !parent.frame &&
+  return !!parent && !!child && isDerivationEdge(edge, child, parent) &&
     !(parent.status === 'insufficient_source' && edge.type === 'supports' && !edge.required)
 }
 
 function stepEdges(graph: GraphData, nodeId: string): GraphEdge[] {
   const nodes = new Map(graph.nodes.map(n => [n.id, n]))
-  return getIncoming(graph, nodeId).filter(edge => canDerive(edge, nodes))
+  return getIncoming(graph, nodeId).filter(edge => canDeriveEdge(edge, nodes))
 }
 
 function checkParent(
@@ -167,7 +167,7 @@ export function getFinalChain(
   )
   const incoming = new Map<string, string[]>()
   for (const edge of graph.edges) {
-    if (!canDerive(edge, byId)) continue
+    if (!canDeriveEdge(edge, byId)) continue
     if (!derivedIds.has(edge.to)) continue
     const list = incoming.get(edge.to) ?? []
     list.push(edge.from)
@@ -202,7 +202,7 @@ export function getFinalChain(
   const edges = graph.edges
     .filter(
       (e) =>
-        canDerive(e, byId) &&
+        canDeriveEdge(e, byId) &&
         derivedIds.has(e.to) &&
         seen.has(e.from),
     )
@@ -240,7 +240,7 @@ export function projectMastery(graph: GraphData, manual: Mastery, checks: EdgeCh
   }
   for (const edge of graph.edges) {
     const parent = byId.get(edge.to)
-    if (!parent || !canDerive(edge, byId) || INELIGIBLE_STATUSES.has(parent.status)) continue
+    if (!parent || !canDeriveEdge(edge, byId) || INELIGIBLE_STATUSES.has(parent.status)) continue
     remaining.set(edge.to, (remaining.get(edge.to) ?? 0) + 1)
     if (checks[edge.id] !== true) continue
     const parents = outgoing.get(edge.from) ?? []

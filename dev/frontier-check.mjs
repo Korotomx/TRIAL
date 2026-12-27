@@ -71,4 +71,24 @@ const failedIds = new Set(['E'])
 const failedPlan = selectFrontier(graph, { failedIds })
 const failedMd = buildLearningPlanMarkdown(graph, {}, {}, {}, {}, failedIds)
 assert.deepEqual([...failedMd.matchAll(/^\d+\. \*\*(.*?)\*\*/gm)].map(m => m[1]), failedPlan.orderedIds)
+// Tie-breaks: confidence desc, normalized title, then id.
+const tie = (a, b) => ({
+  target: 'G', lens: 'concept',
+  nodes: [node('G'), { ...node('A'), ...a }, { ...node('B'), ...b }],
+  edges: [edge('AG'), edge('BG')],
+})
+assert.equal(ids(selectFrontier(tie({ title: 'beta', confidence: 0.7 }, { title: 'Alpha', confidence: 0.9 })).now), 'BA')
+assert.equal(ids(selectFrontier(tie({ title: ' Beta ', confidence: 0.8 }, { title: 'alpha', confidence: 0.8 })).now), 'BA')
+assert.equal(ids(selectFrontier(tie({ title: 'same', confidence: 0.8 }, { title: 'same', confidence: 0.8 })).now), 'AB')
+// supports/contradicts stay context even when required; assumes only blocks when required.
+const single = (type, required) => selectFrontier({
+  target: 'G', lens: 'concept',
+  nodes: [node('G'), node('X')], edges: [edge('XG', type, required)],
+})
+for (const type of ['supports', 'contradicts']) {
+  assert.equal(ids(single(type, true).now), '')
+  assert.equal(ids(single(type, false).now), '')
+}
+assert.equal(ids(single('assumes', true).now), 'X')
+assert.equal(ids(single('assumes', false).now), '')
 console.log('frontier: all checks passed')

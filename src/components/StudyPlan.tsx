@@ -68,8 +68,8 @@ function Evidence({ relation: r, callbacks }: { relation: PlanRelation; callback
     <p>{edge.warrant}</p>
     <small>关系置信 {percent(edge.confidence)} · {from.effortMin == null ? '用时未知' : from.effortMin + ' min'}</small>
     <Source node={from} />
-    {r.checkable && <label><input type="checkbox" checked={r.checked}
-      onChange={e => callbacks.onCheck(edge.id, e.target.checked)} /> 已检查推导</label>}
+    {r.checkable && <label><input type="checkbox" checked={r.checked} disabled={!r.toggleable}
+      onChange={e => callbacks.onCheck(edge.id, e.target.checked)} /> 已检查推导：{from.title} → {to.title}</label>}
     {r.kind !== 'frame' && edge.type === 'contradicts' && <label>
       <input type="checkbox" checked={r.acknowledged}
         onChange={e => callbacks.onAcknowledge(edge.id, e.target.checked)} /> 已确认反驳
