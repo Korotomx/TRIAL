@@ -1,3 +1,4 @@
+import { effectiveMastery, selectFrontier } from '../graph/frontier.ts'
 import type { GraphData, GraphNode, Lens } from '../types/graph'
 import type { MasteryState } from '../graph/visibility'
 import { getFinalChain } from '../graph/derivation.ts'
@@ -37,36 +38,22 @@ export function buildLearningPlanMarkdown(
   derivation: Record<string, boolean> = {},
   edgeChecks: Record<string, boolean> = {},
   contradictionAcks: Record<string, boolean> = {},
+  failedIds?: ReadonlySet<string>,
 ): string {
   const byId = new Map(graph.nodes.map((n) => [n.id, n]))
-  const stateOf = (n: GraphNode): MasteryState => mastery[n.id] ?? n.mastery
-  const prereqs = new Map<string, string[]>()
-  for (const e of graph.edges) {
-    if (e.type !== 'requires') continue
-    const list = prereqs.get(e.to) ?? []
-    list.push(e.from)
-    prereqs.set(e.to, list)
-  }
-
-  const path: GraphNode[] = []
-  const visited = new Set<string>()
+  const projection = { mastery, derived: derivation, edgeChecks, contradictionAcks, failedIds }
+  const plan = selectFrontier(graph, projection)
+  const path = plan.orderedIds.map(id => byId.get(id)!)
+  const stateOf = (n: GraphNode) => effectiveMastery(n, projection)
+  const visible = [plan.goal, ...plan.now, ...plan.next, ...plan.later, ...plan.pending]
+    .filter(r => r.mastery !== 'skip')
   const knownStop = new Set<string>()
-  const dfs = (id: string) => {
-    if (visited.has(id)) return
-    visited.add(id)
-    const node = byId.get(id)
-    if (!node) return
-    const state = stateOf(node)
-    if (state === 'skip') return
-    if (state === 'known') {
-      knownStop.add(id)
-      return
+  for (const row of visible) {
+    if (row.mastery === 'known') knownStop.add(row.node.id)
+    else for (const { kind, from } of row.incoming) {
+      if (kind === 'learning' && stateOf(from) === 'known') knownStop.add(from.id)
     }
-    for (const p of prereqs.get(id) ?? []) dfs(p)
-    path.push(node)
   }
-  const root = graph.nodes.find((n) => n.type === 'goal')
-  if (root) dfs(root.id)
 
   const knownNodes = graph.nodes.filter((n) => stateOf(n) === 'known')
   const skipNodes = graph.nodes.filter((n) => stateOf(n) === 'skip')
@@ -176,7 +163,7 @@ export function buildLearningPlanMarkdown(
   lines.push('```mermaid')
   lines.push('flowchart BT')
 
-  const mermaidIds = new Set<string>([...path.map((n) => n.id), ...knownStop])
+  const mermaidIds = new Set<string>([...visible.map(r => r.node.id), ...knownStop])
   for (const e of graph.edges) {
     if (e.type !== 'supports' && e.type !== 'contradicts') continue
     if (!mermaidIds.has(e.to)) continue
