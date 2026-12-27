@@ -180,6 +180,15 @@ peers.nodes[0].main = true
 assert.equal(nextTopUp(peers).node.id, 'goal-c2')
 assert.equal(nextTopUp(peers, 10, new Set(['goal-c2'])).node.id, 'goal-c1')
 assert.equal(nextTopUp(peers, 10, new Set(['goal-c2', 'goal-c1'])).reason, 'attempts')
+// An external leaf at learning depth 3 must not block a shallower expandable node.
+const extChain = structuredClone(chain)
+extChain.nodes.push({
+  ...chain.nodes[2], id: 'ext', title: 'External', type: 'external', external: true,
+  childrenLoaded: true, source: null,
+})
+extChain.edges.push({ ...chain.edges[1], id: 'ext-edge', from: 'ext', to: chain.nodes[2].id })
+assert.equal(depthFromGoal(extChain).get('ext'), 3)
+assert.equal(nextTopUp(extChain).node.id, chain.nodes[2].id)
 assert.throws(() => validateGraph({ ...chain, nodes: [...chain.nodes, goal] }), /duplicate_node/)
 assert.throws(() => validateGraph({ ...chain, nodes: chain.nodes.slice(0, 2) }), /missing_endpoint/)
 assert.throws(() => validateGraph({ ...chain, edges: [...chain.edges, chain.edges[0]] }), /duplicate_edge/)

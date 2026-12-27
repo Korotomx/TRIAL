@@ -50,9 +50,10 @@ export function nextTopUp(
   for (const candidate of graph.nodes) {
     const d = distances.get(candidate.id)
     if (d === undefined) continue
-    depth = Math.max(depth, d)
     if (candidate.external || candidate.childrenLoaded || candidate.status !== 'structured' ||
-        candidate.type === 'goal' || tried.has(candidate.id)) continue
+        candidate.type === 'goal') continue
+    depth = Math.max(depth, d)
+    if (tried.has(candidate.id)) continue
     const best = node ? distances.get(node.id)! : -1
     if (!node || d > best || (d === best && (
       !!candidate.main !== !!node.main ? candidate.main : candidate.id < node.id
