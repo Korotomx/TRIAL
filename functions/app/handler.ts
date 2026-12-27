@@ -9,104 +9,55 @@ import {
 } from './verify.ts'
 import { limiter, type LimitDeny } from './rateLimit.ts'
 
-const NODE_TYPES = [
-  'goal', 'claim', 'concept', 'skill', 'evidence',
-  'definition', 'example', 'counterexample', 'question', 'external',
-] as const
-const EDGE_TYPES = [
-  'requires', 'supports', 'contradicts', 'defines',
-  'exemplifies', 'assumes', 'derives', 'precedes', 'thematic',
-] as const
-const STATUSES = [
-  'structured', 'atomic_definition', 'atomic_fact', 'atomic_skill',
-  'ill_structured', 'contested', 'insufficient_source', 'unknown',
-] as const
-const LENSES = ['argument', 'concept', 'method', 'chronology', 'theme', 'critique'] as const
-const TARGET_TYPES = ['conclusion', 'method', 'concept', 'section'] as const
-const TARGET_KINDS = ['mechanism', 'claim', 'comparison', 'definition', 'fact', 'phenomenon', 'question'] as const
+import {
+  DEAD_END_STATUSES, EDGE_TYPES, EXTERNAL_KINDS, EXTERNAL_TRUSTS, LENSES, LENS_BY_TARGET_TYPE,
+  NODE_TYPES, STATUSES, TARGET_KINDS, TARGET_TYPES, MAX_PAPER_CHARS, MAX_TARGET_CHARS,
+  MAX_TITLE_CHARS, MAX_ID_CHARS, MAX_FOCUS_CHARS, MAX_CHILDREN, PREFERRED_CHILDREN,
+  MAX_FIGURES, MAX_FIGURE_ID_CHARS, MAX_CAPTION_CHARS, MAX_CANDIDATES,
+  MAX_EXTERNAL_CHILDREN, MAX_EXTERNAL_TOTAL, MAX_EXTERNAL_DEPTH, MAX_EXTERNAL_REFS,
+  MAX_SUGGESTIONS, MAX_QUESTION_CHARS, MAX_REASON_CHARS, MAX_TARGET_DETAIL_CHARS,
+  MAX_REF_CHARS, MAX_URL_CHARS, isMicroData,
+  includes, isConfidence, isNonEmptyString, isRecord, validNodeText, withinLimit,
+  type ExpandInput as ExpandRequest, type ExpandMode, type FigureCaptionInput,
+  type ExternalSource as ExternalSourceInput, type MicroData, type FigureRef,
+  type GraphEdge, type NodeType, type DecompositionStatus, type TargetCandidate,
+  type VerificationSummary,
+} from './contract.ts'
+import { GraphValidationError, topologicalOrder, validateBatch } from './validateGraph.ts'
+
 const ATOMIC_KINDS: ReadonlySet<string> = new Set(['definition', 'fact'])
 const EXPLICIT_DECOMPOSITION = /多步|步骤|阶段|→|先.{0,12}(?:再|然后)|首先.{0,12}然后|比较维度|判断标准|机制差异|多个前提|子判断/
 const SPECULATIVE_DECOMPOSITION = /隐含|推测/
 const NO_DECOMPOSABLE_NOTE = '这些目标都无法进一步拆解，已推荐置信度最高的一项。你可以选择任一目标继续，进入解释路径。'
-const LENS_BY_TARGET_TYPE: Record<(typeof TARGET_TYPES)[number], string> = {
-  conclusion: 'concept', method: 'method', concept: 'concept', section: 'argument',
-}
 const TYPE_BY_KIND: Record<(typeof TARGET_KINDS)[number], (typeof TARGET_TYPES)[number]> = {
   mechanism: 'concept', claim: 'conclusion', comparison: 'conclusion',
   definition: 'concept', fact: 'conclusion', phenomenon: 'conclusion', question: 'concept',
 }
 
 const MAX_BODY_CHARS = 900_000
-const MAX_PAPER_CHARS = 400_000
-const MAX_FIELD_CHARS = 1_000
 const UPSTREAM_TIMEOUT_MS = 60_000
 const JUDGE_TIMEOUT_MS = 20_000
 
-const EXTERNAL_KINDS = ['paper', 'blog', 'textbook', 'docs'] as const
-const EXTERNAL_TRUSTS = ['high', 'medium', 'low'] as const
-const MAX_EXTERNAL_CHILDREN = 3
-const MAX_EXTERNAL_TOTAL = 12
-const MAX_EXTERNAL_DEPTH = 2
-const MAX_EXTERNAL_REFS = 3
 const LINK_TIMEOUT_MS = 3_000
 
-const DEAD_END_EXTERNAL_STATUSES: ReadonlySet<string> = new Set([
-  'atomic_definition', 'atomic_fact', 'atomic_skill', 'unknown', 'insufficient_source',
-])
+type ExpandInput = Required<Omit<ExpandRequest, 'focus'>> & Pick<ExpandRequest, 'focus'>
 
-function isNonEmptyString(v: unknown): v is string {
-  return typeof v === 'string' && v.trim().length > 0
-}
-
-function isConfidence(v: unknown): v is number {
-  return typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1
-}
-
-function includes<T extends string>(list: readonly T[], v: unknown): v is T {
-  return typeof v === 'string' && (list as readonly string[]).includes(v)
-}
-
-interface FigureCaptionInput {
-  id: string
-  caption: string
-}
-
-type ExpandMode = 'children' | 'plan'
-
-interface ExpandInput {
-  target: string
-  node: { id: string; title: string; oneLine: string; whyNeeded: string; type: string; status: string }
-  lens: string
-  mode: ExpandMode
-  maxChildren: number
-  paperText: string
-  allowExternal: boolean
-  externalUsed: number
-  externalDepth: number
-  figureCaptions: FigureCaptionInput[]
-  focus?: string
-}
-
-function withinLimit(v: unknown, max: number): v is string {
-  return typeof v === 'string' && v.trim().length > 0 && v.length <= max
+function localId(parent: string, suffix: string): string {
+  const id = `${parent}-${suffix}`
+  return id.length <= MAX_ID_CHARS ? id : suffix
 }
 
 function parseExpandInput(raw: unknown): ExpandInput | null {
   if (typeof raw !== 'object' || raw === null) return null
   const o = raw as Record<string, unknown>
-  if (!isNonEmptyString(o.target) || o.target.length > 500) return null
+  if (!isNonEmptyString(o.target) || o.target.length > MAX_TARGET_CHARS) return null
   if (!includes(LENSES, o.lens)) return null
   const n = o.node
   if (typeof n !== 'object' || n === null) return null
   const node = n as Record<string, unknown>
   if (
-    !isNonEmptyString(node.id) || !isNonEmptyString(node.title) ||
-    !isNonEmptyString(node.oneLine) || !isNonEmptyString(node.whyNeeded) ||
+    !withinLimit(node.id, MAX_ID_CHARS) || !validNodeText(node) ||
     !includes(NODE_TYPES, node.type) || !includes(STATUSES, node.status)
-  ) return null
-  if (
-    node.title.length > 200 || node.oneLine.length > MAX_FIELD_CHARS ||
-    node.whyNeeded.length > MAX_FIELD_CHARS || node.id.length > 200
   ) return null
   if (!withinLimit(o.paperText, MAX_PAPER_CHARS)) return null
   let mode: ExpandMode = 'children'
@@ -114,9 +65,9 @@ function parseExpandInput(raw: unknown): ExpandInput | null {
     if (o.mode !== 'children' && o.mode !== 'plan') return null
     mode = o.mode
   }
-  let maxChildren = 3
+  let maxChildren = PREFERRED_CHILDREN
   if (o.maxChildren !== undefined) {
-    if (typeof o.maxChildren !== 'number' || !Number.isInteger(o.maxChildren) || o.maxChildren < 1 || o.maxChildren > 5) return null
+    if (typeof o.maxChildren !== 'number' || !Number.isInteger(o.maxChildren) || o.maxChildren < 1 || o.maxChildren > MAX_CHILDREN) return null
     maxChildren = o.maxChildren
   }
   let allowExternal = true
@@ -136,7 +87,7 @@ function parseExpandInput(raw: unknown): ExpandInput | null {
   }
   let focus: string | undefined
   if (o.focus !== undefined) {
-    if (!isNonEmptyString(o.focus) || o.focus.length > 200) return null
+    if (!isNonEmptyString(o.focus) || o.focus.length > MAX_FOCUS_CHARS) return null
     focus = o.focus.trim()
     if (focus.length === 0) return null
   }
@@ -144,11 +95,11 @@ function parseExpandInput(raw: unknown): ExpandInput | null {
   if (o.figureCaptions !== undefined) {
     if (!Array.isArray(o.figureCaptions)) return null
     for (const raw of o.figureCaptions) {
-      if (figureCaptions.length >= 12) break
+      if (figureCaptions.length >= MAX_FIGURES) break
       if (typeof raw !== 'object' || raw === null) continue
       const f = raw as Record<string, unknown>
-      if (!isNonEmptyString(f.id) || f.id.length > 50) continue
-      if (!isNonEmptyString(f.caption) || f.caption.length > 300) continue
+      if (!isNonEmptyString(f.id) || f.id.length > MAX_FIGURE_ID_CHARS) continue
+      if (!isNonEmptyString(f.caption) || f.caption.length > MAX_CAPTION_CHARS) continue
       figureCaptions.push({ id: f.id, caption: f.caption })
     }
   }
@@ -191,7 +142,7 @@ function buildPlanPrompt(focus?: string): string {
     '规则：',
     '1. parent=null 表示目标的直接前置；其他 parent 必须是本数组里已出现过的 key。禁止自引用和环。',
     '2. 第一层要列全目标的必要直接前置（通常 2–4 个），不能只挑一个。',
-    '3. 总共 4–9 个节点；从目标往下至少 3 层、最多 4 层（直接前置算第 1 层）。',
+    '3. 总共 4–5 个节点；从目标往下至少 3 层、最多 4 层（直接前置算第 1 层）。',
     '4. main=true 标出主线：同层最多一个；主线必须从第一层的一个节点起，连续向下贯穿至少 3 层。',
     '5. 优先用原文节点：有 source.quote 的节点照常输出。',
     '6. 材料没有直接依据、但这是理解目标所必需的前置时，仍然输出该节点，并用 external 格式：external=true、source=null、sourceNote 写领域/概念（不写页码/DOI/作者），不要因为找不到引文就省略节点，也不要把外部内容伪装成原文。外部节点最多 3 个。',
@@ -200,7 +151,7 @@ function buildPlanPrompt(focus?: string): string {
     '9. 所有字段保持精炼：oneLine / whyNeeded 各不超过 60 字，quote 只摘与 oneLine 最相关的一句；不要输出解释性文字，保证整个 JSON 不被截断。',
     '10. confidence 为 0 到 1 的小数。',
     ...(focus
-      ? [`11. 学习者本次指定了关注点：${focus}。先直接回答这个关注点，再把回答所需但尚未出现的前置作为 nodes 输出；不要只给解释而不产出节点。主线围绕该关注点组织，但仍必须是理解当前节点的真实前置，不得为了迎合关注点而编造引文。`]
+      ? [`11. 学习者本次指定了关注点，见输入 focus 字段。先直接回答这个关注点，再把回答所需但尚未出现的前置作为 nodes 输出；不要只给解释而不产出节点。主线围绕该关注点组织，但仍必须是理解当前节点的真实前置，不得为了迎合关注点而编造引文。`]
       : []),
   ]
   return rules.join('\n')
@@ -236,7 +187,7 @@ function buildSystemPrompt(
     '12. whyNeeded 必须回答「这个前置在整条推导里承担什么、为什么非它不可」，不能只写「需要先学 X」。',
     '13. 对常被当成任意设计选择的定义/函数（如 sigmoid、softmax），oneLine/whyNeeded 要写出约束它的条件（归一化、最小假设等），不要只给定义。',
     ...(focus
-      ? [`14. 学习者本次指定了关注点：${focus}。children 必须围绕这个关注点组织，但仍然必须是理解当前节点的前置；不得为了迎合关注点而编造原文没有的内容。`]
+      ? [`14. 学习者本次指定了关注点，见输入 focus 字段。children 必须围绕这个关注点组织，但仍然必须是理解当前节点的前置；不得为了迎合关注点而编造原文没有的内容。`]
       : []),
     '14. 原文 child 必须带 source.quote。只有原文找不到可逐字引用、但节点确实必要时，才补 external 节点（source 为 null）；external 不参与原文核验。',
     '15. external.sourceNote 必填，写领域/概念，不写页码/DOI/作者，不超过 200 字；externalSources 0-3 条，每条 title 非空且不超过 200 字、url 必须是 http/https 且不超过 500、kind 取 paper/blog/textbook/docs、trust 取 high/medium/low、trustReason 非空且不超过 200 字。',
@@ -294,7 +245,7 @@ function buildForcedExternalPrompt(maxChildren: number): string {
 
 interface RawChild {
   title: string
-  type: string
+  type: NodeType
   oneLine: string
   whyNeeded: string
   source: { section: string; quote: string }
@@ -302,30 +253,11 @@ interface RawChild {
   micro?: MicroData
 }
 
-interface ExternalSourceInput {
-  title: string
-  url: string
-  kind: string
-  trust: string
-  trustReason: string
-  reachable?: boolean
-  status?: number
-  checkedAt?: string
-}
-
-interface MicroData {
-  kind: 'figure' | 'svg' | 'template'
-  figureId?: string
-  caption: string
-  bullets: string[]
-  svg?: string
-}
-
 interface ValidatedChildBase {
   id: string
   modelIndex: number
   title: string
-  type: string
+  type: NodeType
   oneLine: string
   whyNeeded: string
   confidence: number
@@ -339,31 +271,13 @@ interface ValidatedChildBase {
 const MICRO_TYPES = new Set(['concept', 'skill', 'definition', 'evidence'])
 
 function validateMicro(raw: unknown, input: ExpandInput): MicroData | null {
-  if (typeof raw !== 'object' || raw === null) return null
-  const m = raw as Record<string, unknown>
-  if (m.kind !== 'figure' && m.kind !== 'svg' && m.kind !== 'template') return null
-  if (!isNonEmptyString(m.caption) || m.caption.length > 200) return null
-  if (!Array.isArray(m.bullets) || m.bullets.length < 2 || m.bullets.length > 3) return null
-  const bullets: string[] = []
-  for (const b of m.bullets) {
-    if (!isNonEmptyString(b) || b.length > 80) return null
-    bullets.push(b)
+  if (!isMicroData(raw)) return null
+  const { kind, caption, bullets } = raw
+  if (kind === 'figure') {
+    if (!input.figureCaptions.some(f => f.id === raw.figureId)) return null
+    return { kind, caption, bullets, figureId: raw.figureId }
   }
-
-  if (m.kind === 'figure') {
-    if (!isNonEmptyString(m.figureId)) return null
-    if (!input.figureCaptions.some((f) => f.id === m.figureId)) return null
-    return { kind: 'figure', figureId: m.figureId, caption: m.caption, bullets }
-  }
-
-  if (m.kind === 'svg') {
-    if (typeof m.svg !== 'string' || m.svg.length > 6_000) return null
-    if (!m.svg.trimStart().startsWith('<svg') || !/\bviewBox\s*=/.test(m.svg)) return null
-    if (/<script\b|<foreignObject\b|\bon[a-z]+\s*=|href\s*=\s*["']https?:|xlink:href/i.test(m.svg)) return null
-    return { kind: 'svg', caption: m.caption, bullets, svg: m.svg }
-  }
-
-  return { kind: 'template', caption: m.caption, bullets }
+  return kind === 'svg' ? { kind, caption, bullets, svg: raw.svg } : { kind, caption, bullets }
 }
 
 interface ValidatedOriginal extends ValidatedChildBase {
@@ -387,8 +301,7 @@ function validateChild(raw: unknown, input: ExpandInput): RawChild | null {
   if (typeof raw !== 'object' || raw === null) return null
   const c = raw as Record<string, unknown>
   if (
-    !isNonEmptyString(c.title) || !includes(NODE_TYPES, c.type) || c.type === 'goal' ||
-    !isNonEmptyString(c.oneLine) || !isNonEmptyString(c.whyNeeded) || !isConfidence(c.confidence)
+    !validNodeText(c) || !includes(NODE_TYPES, c.type) || c.type === 'goal' || !isConfidence(c.confidence)
   ) return null
   const s = c.source
   if (typeof s !== 'object' || s === null) return null
@@ -429,7 +342,7 @@ function isPrivateHost(rawHost: string): boolean {
 }
 
 function isPublicHttpUrl(raw: unknown): raw is string {
-  if (typeof raw !== 'string' || raw.length === 0 || raw.length > 500) return false
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > MAX_URL_CHARS) return false
   let url: URL
   try {
     url = new URL(raw)
@@ -447,11 +360,11 @@ function validateExternalRef(raw: unknown): ExternalSourceInput | null {
   if (!includes(EXTERNAL_KINDS, r.kind) || !includes(EXTERNAL_TRUSTS, r.trust)) return null
   if (!isNonEmptyString(r.trustReason)) return null
   return {
-    title: r.title.slice(0, 200),
+    title: r.title.slice(0, MAX_REF_CHARS),
     url: r.url,
     kind: r.kind,
     trust: r.trust,
-    trustReason: r.trustReason.slice(0, 200),
+    trustReason: r.trustReason.slice(0, MAX_REF_CHARS),
   }
 }
 
@@ -461,9 +374,8 @@ function validateExternalChild(
   if (typeof raw !== 'object' || raw === null) return null
   const c = raw as Record<string, unknown>
   if (
-    c.external !== true ||
-    !isNonEmptyString(c.title) || !includes(NODE_TYPES, c.type) || c.type === 'goal' ||
-    !isNonEmptyString(c.oneLine) || !isNonEmptyString(c.whyNeeded) ||
+    c.external !== true || c.source != null ||
+    !validNodeText(c) || !includes(NODE_TYPES, c.type) || c.type === 'goal' ||
     !isConfidence(c.confidence) || !isNonEmptyString(c.sourceNote)
   ) return null
   const refs = Array.isArray(c.externalSources) ? c.externalSources : []
@@ -478,7 +390,7 @@ function validateExternalChild(
     if (valid) externalSources.push(valid)
     else badRefs += 1
   }
-  const sourceNote = c.sourceNote.slice(0, 200)
+  const sourceNote = c.sourceNote.slice(0, MAX_REF_CHARS)
   const hasNumericExample = /\d/.test(
     `${c.title} ${c.oneLine} ${c.whyNeeded} ${sourceNote}`,
   )
@@ -499,9 +411,9 @@ function validateExternalChild(
 }
 
 interface ValidatedOutput {
-  status: string
+  status: DecompositionStatus
   children: ValidatedChild[]
-  edges: { id: string; from: string; to: string; type: string; warrant: string; confidence: number; required: boolean }[]
+  edges: GraphEdge[]
   stopReason?: string
   lenses?: string[]
   questions?: string[]
@@ -514,7 +426,7 @@ function collectChildren(
   allowOriginals: boolean,
 ): { children: ValidatedChild[]; externalDropped: number } {
   const children: ValidatedChild[] = []
-  let originalCount = 0
+  const limit = input.mode === 'plan' ? MAX_CHILDREN : input.maxChildren
   let externalCount = 0
   let externalDropped = 0
   const externalBlocked =
@@ -527,7 +439,8 @@ function collectChildren(
     if (typeof raw !== 'object' || raw === null) continue
 
     if ((raw as Record<string, unknown>).external === true) {
-      if (externalBlocked || externalCount >= MAX_EXTERNAL_CHILDREN) {
+      if (externalBlocked || children.length >= limit || externalCount >= MAX_EXTERNAL_CHILDREN ||
+          input.externalUsed + externalCount >= MAX_EXTERNAL_TOTAL) {
         externalDropped += 1
         continue
       }
@@ -540,20 +453,19 @@ function collectChildren(
       externalCount += 1
       children.push({
         ...result.child,
-        id: `${input.node.id}-c${children.length + 1}`,
+        id: localId(input.node.id, `c${children.length + 1}`),
         modelIndex: i + 1,
       })
       continue
     }
 
-    if (!allowOriginals || originalCount >= input.maxChildren) continue
+    if (!allowOriginals || children.length >= limit) continue
     const child = validateChild(raw, input)
     if (!child) continue
-    originalCount += 1
     children.push({
       ...child,
       external: false,
-      id: `${input.node.id}-c${children.length + 1}`,
+      id: localId(input.node.id, `c${children.length + 1}`),
       modelIndex: i + 1,
     })
   }
@@ -564,23 +476,24 @@ function validateEdges(
   rawEdges: unknown[],
   input: ExpandInput,
   children: ValidatedChild[],
-): ValidatedOutput['edges'] {
+  rawCount: number,
+): ValidatedOutput['edges'] | null {
   const idByModelIndex = new Map(children.map((c) => [c.modelIndex, c.id]))
   const edges: ValidatedOutput['edges'] = []
   for (const rawEdge of rawEdges) {
-    if (typeof rawEdge !== 'object' || rawEdge === null) continue
-    const e = rawEdge as Record<string, unknown>
+    if (!isRecord(rawEdge)) return null
+    const e = rawEdge
     if (
       !isNonEmptyString(e.from) || !isNonEmptyString(e.warrant) ||
       !includes(EDGE_TYPES, e.type) || !isConfidence(e.confidence) ||
       typeof e.required !== 'boolean' || e.to !== input.node.id
-    ) continue
-    const m = /^child-(\d+)$/.exec(e.from)
-    if (!m) continue
+    ) return null
+    const m = /^child-([1-9]\d*)$/.exec(e.from)
+    if (!m || Number(m[1]) > rawCount) return null
     const fromId = idByModelIndex.get(Number(m[1]))
     if (!fromId) continue
     edges.push({
-      id: `${input.node.id}-e${edges.length + 1}`,
+      id: localId(input.node.id, `e${edges.length + 1}`),
       from: fromId, to: input.node.id, type: e.type,
       warrant: e.warrant, confidence: e.confidence, required: e.required,
     })
@@ -593,6 +506,8 @@ function validateModelOutput(raw: unknown, input: ExpandInput): ValidatedOutput 
   const o = raw as Record<string, unknown>
   if (!includes(STATUSES, o.status)) return null
   if (!Array.isArray(o.children) || !Array.isArray(o.edges)) return null
+  // Reject unusable next-hop text before filtering can turn it into a successful empty result.
+  if (o.children.some(c => !isRecord(c) || !validNodeText(c))) return null
 
   if (o.status !== 'structured' && o.status !== 'contested') {
     const out: ValidatedOutput = { status: o.status, children: [], edges: [], externalDropped: 0 }
@@ -601,35 +516,39 @@ function validateModelOutput(raw: unknown, input: ExpandInput): ValidatedOutput 
         const lenses: string[] = []
         for (const v of o.lenses) {
           if (includes(LENSES, v) && !lenses.includes(v)) lenses.push(v)
-          if (lenses.length >= 3) break
+          if (lenses.length >= MAX_SUGGESTIONS) break
         }
         if (lenses.length > 0) out.lenses = lenses
       }
       if (Array.isArray(o.questions)) {
         const questions: string[] = []
         for (const v of o.questions) {
-          if (isNonEmptyString(v)) questions.push(v.slice(0, 200))
-          if (questions.length >= 3) break
+          if (isNonEmptyString(v)) questions.push(v.slice(0, MAX_QUESTION_CHARS))
+          if (questions.length >= MAX_SUGGESTIONS) break
         }
         if (questions.length > 0) out.questions = questions
       }
     } else if (isNonEmptyString(o.stopReason)) {
-      out.stopReason = o.stopReason.slice(0, 300)
+      out.stopReason = o.stopReason.slice(0, MAX_REASON_CHARS)
     }
-    if (DEAD_END_EXTERNAL_STATUSES.has(o.status)) {
+    if (DEAD_END_STATUSES.has(o.status)) {
       const collected = collectChildren(o.children, input, false)
       out.children = collected.children
       out.externalDropped = collected.externalDropped
-      out.edges = validateEdges(o.edges, input, collected.children)
+      const edges = validateEdges(o.edges, input, collected.children, o.children.length)
+      if (!edges) return null
+      out.edges = edges
     }
     return out
   }
 
   const collected = collectChildren(o.children, input, true)
+  const edges = validateEdges(o.edges, input, collected.children, o.children.length)
+  if (!edges) return null
   return {
     status: o.status,
     children: collected.children,
-    edges: validateEdges(o.edges, input, collected.children),
+    edges,
     externalDropped: collected.externalDropped,
   }
 }
@@ -643,7 +562,7 @@ function validatePlanOutput(raw: unknown, input: ExpandInput): ValidatedOutput |
   if (typeof raw !== 'object' || raw === null) return null
   const o = raw as Record<string, unknown>
   if (!includes(STATUSES, o.status)) return null
-  if (!Array.isArray(o.nodes)) return null
+  if (!Array.isArray(o.nodes) || 'children' in o) return null
 
   if (o.status !== 'structured' && o.status !== 'contested') {
     return {
@@ -651,37 +570,39 @@ function validatePlanOutput(raw: unknown, input: ExpandInput): ValidatedOutput |
       children: [],
       edges: [],
       externalDropped: 0,
-      ...(isNonEmptyString(o.stopReason) ? { stopReason: o.stopReason.slice(0, 300) } : {}),
+      ...(isNonEmptyString(o.stopReason) ? { stopReason: o.stopReason.slice(0, MAX_REASON_CHARS) } : {}),
     }
   }
 
+  if (o.nodes.length > MAX_CHILDREN) return null
   const nodes: Array<{ key: string; parent: string | null; main: boolean; child: ValidatedChild }> = []
   const seen = new Set<string>()
   let externalCount = 0
-  for (const rawNode of o.nodes.slice(0, 12)) {
-    if (typeof rawNode !== 'object' || rawNode === null) continue
-    const n = rawNode as Record<string, unknown>
-    if (!isNonEmptyString(n.key)) continue
+  for (const rawNode of o.nodes) {
+    if (!isRecord(rawNode)) return null
+    const n = rawNode
+    if (!isNonEmptyString(n.key)) return null
     const key = n.key.trim()
-    if (key.length > 20 || seen.has(key)) continue
+    if (key.length > 20 || seen.has(key)) return null
+    seen.add(key)
     let parent: string | null = null
     if (n.parent !== null && n.parent !== undefined) {
-      if (!isNonEmptyString(n.parent)) continue
+      if (!isNonEmptyString(n.parent)) return null
       parent = n.parent.trim()
     }
     let child: ValidatedChild | null = null
     if (n.external === true) {
-      if (!input.allowExternal || externalCount >= MAX_EXTERNAL_CHILDREN) continue
+      if (!input.allowExternal || input.externalDepth >= MAX_EXTERNAL_DEPTH ||
+          input.externalUsed + externalCount >= MAX_EXTERNAL_TOTAL || externalCount >= MAX_EXTERNAL_CHILDREN) continue
       const external = validateExternalChild(n)
-      if (!external) continue
+      if (!external) return null
       externalCount += 1
       child = { ...external.child, external: true, id: '', modelIndex: 0 }
     } else {
       const original = validateChild(n, input)
-      if (!original) continue
+      if (!original) return null
       child = { ...original, external: false, id: '', modelIndex: 0 }
     }
-    seen.add(key)
     nodes.push({ key, parent, main: n.main === true, child })
   }
 
@@ -689,36 +610,18 @@ function validatePlanOutput(raw: unknown, input: ExpandInput): ValidatedOutput |
     return { status: 'insufficient_source', children: [], edges: [], externalDropped: 0 }
   }
 
-  const byKey = new Map(nodes.map((n) => [n.key, n]))
-  let kept = nodes.filter((n) => n.parent === null || byKey.has(n.parent))
-  let pruned = true
-  while (pruned) {
-    pruned = false
-    const keptKeys = new Set(kept.map((n) => n.key))
-    const next = kept.filter((n) => n.parent === null || keptKeys.has(n.parent))
-    if (next.length !== kept.length) {
-      kept = next
-      pruned = true
-    }
-  }
-  if (kept.length === 0) {
-    return { status: 'insufficient_source', children: [], edges: [], externalDropped: 0 }
-  }
-
-  for (const node of kept) {
-    let cursor: string | null = node.parent
-    let steps = 0
-    while (cursor) {
-      if (cursor === node.key) return null
-      const parent = byKey.get(cursor)
-      cursor = parent ? parent.parent : null
-      steps += 1
-      if (steps > 12) return null
-    }
+  if (nodes.some(n => n.parent !== null && !seen.has(n.parent))) return null
+  // A strict-source request can omit external ancestors and their subtrees.
+  let kept = nodes
+  for (let i = 0; i < nodes.length; i++) {
+    const keys = new Set(kept.map(n => n.key))
+    const next = kept.filter(n => n.parent === null || keys.has(n.parent))
+    if (next.length === kept.length) break
+    kept = next
   }
 
   const idByKey = new Map<string, string>()
-  kept.forEach((n, i) => idByKey.set(n.key, `${input.node.id}-c${i + 1}`))
+  kept.forEach((n, i) => idByKey.set(n.key, localId(input.node.id, `c${i + 1}`)))
 
   const children: ValidatedChild[] = kept.map((n, i) => ({
     ...n.child,
@@ -728,7 +631,7 @@ function validatePlanOutput(raw: unknown, input: ExpandInput): ValidatedOutput |
   }))
 
   const edges: ValidatedOutput['edges'] = kept.map((n, i) => ({
-    id: `${input.node.id}-e${i + 1}`,
+    id: localId(input.node.id, `e${i + 1}`),
     from: idByKey.get(n.key) as string,
     to: n.parent === null ? input.node.id : (idByKey.get(n.parent) as string),
     type: 'requires',
@@ -745,7 +648,7 @@ function shouldForceExternal(input: ExpandInput, result: ValidatedOutput): boole
     input.allowExternal &&
     result.children.length === 0 &&
     result.status !== 'ill_structured' &&
-    DEAD_END_EXTERNAL_STATUSES.has(result.status)
+    DEAD_END_STATUSES.has(result.status)
   )
 }
 
@@ -855,7 +758,7 @@ function validateFrameOutput(
         ...external.child,
         external: true,
         frame: true,
-        id: `${input.node.id}-f${children.length + 1}`,
+        id: localId(input.node.id, `f${children.length + 1}`),
         modelIndex: children.length + 1,
       })
     } else {
@@ -874,11 +777,11 @@ function validateFrameOutput(
           external: true,
           frame: true,
           source: null,
-          sourceNote: `外部知识：${original.title}`.slice(0, 200),
+          sourceNote: `外部知识：${original.title}`.slice(0, MAX_REF_CHARS),
           externalSources: [],
           verified: false,
           support: 'unchecked',
-          id: `${input.node.id}-f${children.length + 1}`,
+          id: localId(input.node.id, `f${children.length + 1}`),
           modelIndex: children.length + 1,
         })
       } else {
@@ -887,7 +790,7 @@ function validateFrameOutput(
           external: false,
           frame: true,
           source: original.source,
-          id: `${input.node.id}-f${children.length + 1}`,
+          id: localId(input.node.id, `f${children.length + 1}`),
           modelIndex: children.length + 1,
         })
       }
@@ -895,7 +798,7 @@ function validateFrameOutput(
   }
   if (children.length === 0) return null
   const edges = children.map((child, index) => ({
-    id: `${input.node.id}-fe${index + 1}`,
+    id: localId(input.node.id, `fe${index + 1}`),
     from: child.id,
     to: input.node.id,
     type: kinds[Math.min(index, kinds.length - 1)],
@@ -999,7 +902,7 @@ async function tryForcedExternal(
           : 'supports')
       : 'requires'
     edges.push({
-      id: `${input.node.id}-force-e${edges.length + 1}`,
+      id: localId(input.node.id, `force-e${edges.length + 1}`),
       from: child.id,
       to: input.node.id,
       type: edgeType,
@@ -1038,17 +941,6 @@ function mergeForcedExternal(
     },
     externalOnly: !atomic,
   }
-}
-
-interface VerificationSummary {
-  checked: number
-  substringDropped: number
-  semanticDropped: number
-  partial: number
-  unchecked: number
-  external: number
-  externalRefs: number
-  externalDropped: number
 }
 
 async function judgeQuotes(
@@ -1168,7 +1060,7 @@ async function verifyExpansion(
   const finish = (
     children: ValidatedChild[],
     edges: ValidatedOutput['edges'],
-    status: string,
+    status: DecompositionStatus,
     counters: Omit<VerificationSummary, 'external' | 'externalRefs' | 'externalDropped'>,
   ) => ({
     status,
@@ -1218,7 +1110,7 @@ async function verifyExpansion(
           : input.node.id
       const base = edgeByChild.get(child.id) ?? currentEdgeByChild.get(child.id)
       return {
-        id: `${input.node.id}-e${index + 1}`,
+        id: localId(input.node.id, `e${index + 1}`),
         from: child.id,
         to,
         type: base?.type ?? 'requires',
@@ -1412,16 +1304,17 @@ async function expandWithLimits(request: Request, headers: Record<string, string
       // keep parsed = null, handled below
     }
   }
-  let result = parsed === null
-    ? null
-    : input.mode === 'plan'
-      ? validatePlanOutput(parsed, input)
-      : validateModelOutput(parsed, input)
-  // Plan-mode fallback: if the model answered in the children shape, accept it.
-  if (!result && parsed !== null && input.mode === 'plan') {
-    result = validateModelOutput(parsed, input)
-  }
+  const plan = input.mode === 'plan' && isRecord(parsed) && 'nodes' in parsed
+  let result = plan ? validatePlanOutput(parsed, input) : validateModelOutput(parsed, input)
   if (!result) {
+    return Response.json({ ok: false, error: 'invalid_json' }, { status: 400, headers })
+  }
+  try {
+    if (plan) validateBatch(input.node.id, result.children, result.edges, 'plan')
+    // Legacy children producers may omit edges. The client requires full reachability before merge.
+    else topologicalOrder({ nodes: [input.node, ...result.children], edges: result.edges })
+  } catch (err) {
+    if (!(err instanceof GraphValidationError)) throw err
     return Response.json({ ok: false, error: 'invalid_json' }, { status: 400, headers })
   }
 
@@ -1432,7 +1325,7 @@ async function expandWithLimits(request: Request, headers: Record<string, string
   // before falling back to a single external example.
   if (
     result.children.length === 0 &&
-    DEAD_END_EXTERNAL_STATUSES.has(result.status)
+    DEAD_END_STATUSES.has(result.status)
   ) {
     const frame = await tryFrame(input, baseUrl, apiKey, model)
     if (frame) {
@@ -1456,18 +1349,16 @@ async function expandWithLimits(request: Request, headers: Record<string, string
     ok: true,
     parentId: input.node.id,
     ...verified,
+    ...(verified.children.length === 0 && !verified.stopReason
+      ? { stopReason: verified.status === 'ill_structured'
+          ? 'Clarify the goal or choose another lens.'
+          : 'No verified prerequisites were found for this node.' }
+      : {}),
     ...(externalOnly ? { externalOnly: true } : {}),
     ...(externalFallback ? { externalFallback } : {}),
   }, { headers })
 }
 
-interface FigureRef {
-  id: string
-  url: string
-  caption: string
-}
-
-const MAX_FIGURES = 12
 const FIGURE_TIMEOUT_MS = 8_000
 const FIGURE_CACHE_TTL_MS = 10 * 60 * 1000
 const figureCache = new Map<string, { at: number; figures: FigureRef[] }>()
@@ -1513,7 +1404,7 @@ function cleanCaption(html: string): string {
   return decodeHtmlEntities(html.replace(/<[^>]+>/g, ' '))
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, 600)
+    .slice(0, MAX_CAPTION_CHARS)
 }
 
 function parseArxivFigures(html: string, baseUrl: string): FigureRef[] {
@@ -1643,18 +1534,6 @@ function buildTargetsSystemPrompt(): string {
   ].join('\n')
 }
 
-interface TargetCandidate {
-  title: string
-  gloss: string
-  type: string
-  kind: (typeof TARGET_KINDS)[number]
-  decomposable: boolean
-  decomposeReason: string
-  reason: string
-  confidence: number
-  lens: string
-}
-
 interface TargetsOutput {
   candidates: TargetCandidate[]
   recommended: number
@@ -1680,15 +1559,15 @@ function validateTargetsOutput(raw: unknown): TargetsOutput | null {
   const seenTitles = new Set<string>()
   let requested = -1
   for (const [rawIndex, rawCandidate] of o.candidates.entries()) {
-    if (candidates.length >= 3) break
+    if (candidates.length >= MAX_CANDIDATES) break
     if (typeof rawCandidate !== 'object' || rawCandidate === null) continue
     const c = rawCandidate as Record<string, unknown>
     if (
-      !isNonEmptyString(c.title) || c.title.length > 200 ||
+      !isNonEmptyString(c.title) || c.title.length > MAX_TITLE_CHARS ||
       !includes(TARGET_KINDS, c.kind) ||
       typeof c.decomposable !== 'boolean' ||
       !isNonEmptyString(c.decomposeReason) ||
-      !isNonEmptyString(c.reason) || c.reason.length > 300 ||
+      !isNonEmptyString(c.reason) || c.reason.length > MAX_REASON_CHARS ||
       !isConfidence(c.confidence)
     ) continue
     const type = includes(TARGET_TYPES, c.type) ? c.type : TYPE_BY_KIND[c.kind]
@@ -1696,7 +1575,7 @@ function validateTargetsOutput(raw: unknown): TargetsOutput | null {
     if (seenTitles.has(key)) continue
     seenTitles.add(key)
     const gloss = isNonEmptyString(c.gloss)
-      ? c.gloss.slice(0, 120)
+      ? c.gloss.slice(0, MAX_TARGET_DETAIL_CHARS)
       : c.reason.slice(0, 80)
     const explicitDecomposition =
       EXPLICIT_DECOMPOSITION.test(c.decomposeReason) &&
@@ -1707,7 +1586,7 @@ function validateTargetsOutput(raw: unknown): TargetsOutput | null {
     if (rawIndex === o.recommended) requested = candidates.length
     candidates.push({
       title: c.title, gloss, type, kind: c.kind,
-      decomposable, decomposeReason: c.decomposeReason.slice(0, 120),
+      decomposable, decomposeReason: c.decomposeReason.slice(0, MAX_TARGET_DETAIL_CHARS),
       reason: c.reason, confidence: c.confidence,
       lens: LENS_BY_TARGET_TYPE[type],
     })
