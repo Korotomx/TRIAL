@@ -8,12 +8,14 @@ import {
 import type {
   DecompositionStatus,
   GraphData,
+  GraphEdge,
   GraphNode,
   Lens,
   MicroData,
   NodeType,
 } from '../types/graph'
 import type { Actions } from '../state/availableActions'
+import { expansionState } from '../graph/derivation'
 import type { MasteryState } from '../graph/visibility'
 import { evidenceLabel } from '../lib/confidence'
 import ExternalRefs from './ExternalRefs'
@@ -58,6 +60,60 @@ const atomicStopDefaults: Partial<Record<DecompositionStatus, string>> = {
   atomic_skill: 'A single operation. Practice the steps rather than split it.',
 }
 
+export function MasteryButtons({ node, graph, value, derived, steps, onMark }: {
+  node: GraphNode
+  graph: GraphData
+  value: MasteryState
+  derived: boolean
+  steps: GraphEdge[]
+  onMark: (value: MasteryState, step?: string) => void
+}) {
+  const [selected, setSelected] = useState('')
+  const step = steps.find(edge => edge.id === selected)?.id
+  const needsStep = steps.length > 0 && !step
+  const known = value === 'known'
+  const goal = node.type === 'goal'
+  if (goal && !known && value !== 'skip') return null
+  return (
+    <div className="flex flex-wrap gap-2 border-t border-ink-800 pt-3">
+      <span className="w-full text-xs text-mist-300">
+        {derived ? 'Derived' : known ? 'Understood directly' : value === 'skip' ? 'Skipped' :
+          value === 'learning' ? 'Learning' : 'Not yet understood'}
+      </span>
+      {steps.length > 0 && (
+        <select aria-label="Step to withdraw" className="field w-full text-xs"
+          value={step ?? ''} onChange={event => setSelected(event.target.value)}>
+          <option value="">Choose a step to withdraw…</option>
+          {steps.map(edge => (
+            <option key={edge.id} value={edge.id}>
+              {graph.nodes.find(n => n.id === edge.from)?.title} · {edge.warrant}
+            </option>
+          ))}
+        </select>
+      )}
+      {value === 'skip' ? (
+        <button type="button" className="btn btn-secondary" onClick={() => onMark('unknown')}>Recover</button>
+      ) : (
+        <>
+          <button type="button" className="btn btn-secondary h-9" disabled={needsStep}
+            onClick={() => onMark(known ? 'unknown' : 'known', step)}>
+            {known ? 'Mark as unclear' : 'I understand this'}
+          </button>
+          {!goal && (
+            <>
+              <button type="button" className="btn btn-secondary h-9"
+                onClick={() => onMark(value === 'learning' ? 'unknown' : 'learning', step)}>
+                {value === 'learning' ? 'Stop learning' : 'Learning'}
+              </button>
+              <button type="button" className="btn btn-secondary h-9" onClick={() => onMark('skip')}>Skip</button>
+            </>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
 interface InspectorProps {
   node: GraphNode | null
   graph?: GraphData | null
@@ -65,9 +121,7 @@ interface InspectorProps {
   onTabChange: (tab: 'inspector' | 'derivation') => void
   derivation?: ReactNode
   onClose: () => void
-  masteryState: MasteryState
-  onToggleKnown: () => void
-  onMarkSkip: () => void
+  masteryButtons: ReactNode
   actions: Actions
   onRetry: () => void
   expandError?: string | null
@@ -88,9 +142,7 @@ export default function Inspector({
   onTabChange,
   derivation,
   onClose,
-  masteryState,
-  onToggleKnown,
-  onMarkSkip,
+  masteryButtons,
   actions,
   onRetry,
   expandError = null,
@@ -593,6 +645,11 @@ export default function Inspector({
         </section>
       )}
 
+      {graph && actions.canFocus && !canExpand && expansionState(graph, node) === 'partial' && (
+        <p className="mt-3 text-sm text-mist-500">
+          This plan already has steps here. Ask another question from the node menu.
+        </p>
+      )}
       {canExpand && actions.hint && (
         <p className="mt-3 text-sm text-mist-500">{actions.hint}</p>
       )}
@@ -671,28 +728,7 @@ export default function Inspector({
         </p>
       )}
 
-      <div className="mt-5 flex gap-2 border-t border-ink-800 pt-4">
-        <button
-          type="button"
-          disabled={node.type === 'goal'}
-          onClick={onToggleKnown}
-          className={`btn h-10 flex-1 md:h-8 ${
-            masteryState === 'known'
-              ? 'border-success-400/60 bg-success-400/15 text-success-400 hover:bg-success-400/25'
-              : 'btn-secondary'
-          }`}
-        >
-          {masteryState === 'known' ? 'Mark as unclear' : 'I understand this'}
-        </button>
-        <button
-          type="button"
-          disabled={node.type === 'goal'}
-          onClick={onMarkSkip}
-          className="btn btn-secondary h-10 flex-1 md:h-8"
-        >
-          Skip
-        </button>
-      </div>
+      <div className="mt-5">{masteryButtons}</div>
     </aside>
     </>
   )
