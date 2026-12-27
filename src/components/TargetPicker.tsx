@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { createMaterial } from '../state/material'
 import { HeroPointers } from './HeroPointers'
 import {
   apiErrorMessage,
@@ -111,7 +112,8 @@ export default function TargetPicker({
   )
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const scrollRootRef = useRef<HTMLDivElement | null>(null)
-  const requestIdRef = useRef(0)
+  const [material] = useState(createMaterial)
+  const [revision, setRevision] = useState(0)
   const [fileBusy, setFileBusy] = useState(false)
   const [fileDragging, setFileDragging] = useState(false)
   const [fileError, setFileError] = useState<string | null>(null)
@@ -123,13 +125,29 @@ export default function TargetPicker({
     warning?: string
   } | null>(null)
 
-  const handleFile = async (file: File | undefined) => {
-    if (!file || fileBusy) return
-    setFileBusy(true)
+  const replaceText = (body: string) => {
+    const next = material.replace(body)
+    setRevision(next)
+    setText(body)
+    setResult(null)
+    setSelected(null)
+    setError(null)
+    setLoading(false)
+    setFileInfo(null)
     setFileError(null)
+    setFileBusy(false)
+    return next
+  }
+
+  const handleFile = async (file: File | undefined) => {
+    if (!file) return
+    const at = replaceText('')
+    if (fileInputRef.current) fileInputRef.current.value = ''
+    setFileBusy(true)
     try {
       const result = await extractTextFromFile(file)
-      setText(result.text)
+      if (!material.current(at)) return
+      replaceText(result.text)
       setFileInfo({
         name: result.fileName,
         chars: result.text.length,
@@ -137,30 +155,29 @@ export default function TargetPicker({
         truncated: result.truncated,
         warning: result.warning,
       })
-      setResult(null)
-      setSelected(null)
-      setError(null)
     } catch (err) {
-      setFileError(err instanceof Error ? err.message : 'Could not read the file. Try again.')
-    } finally {
+      if (!material.current(at)) return
       setFileBusy(false)
-      if (fileInputRef.current) fileInputRef.current.value = ''
+      setFileError(err instanceof Error ? err.message : 'Could not read the file. Try again.')
     }
   }
 
-  const clearFile = () => {
-    setFileInfo(null)
-    setFileError(null)
-    setText('')
-    setResult(null)
-    setSelected(null)
-    setError(null)
+  const select = (index: number) => {
+    if (material.confirm(revision, result, index)) setSelected(index)
+  }
+
+  const confirm = (choice: number | TargetCandidate) => {
+    const valid = material.confirm(revision, result, choice)
+    if (!valid) return
+    material.replace('')
+    onConfirm(valid.candidate, valid.text, valid.candidates, valid.index, arxivUrl.trim() || undefined)
   }
 
   const handleResumeClick = () => {
     if (!resume) return
     const snapshot = loadSnapshot(resume.key)
     if (snapshot) {
+      material.replace('')
       onResume(snapshot)
     } else {
       setResume(latestSnapshot())
@@ -175,21 +192,20 @@ export default function TargetPicker({
 
   const handleExtract = async () => {
     if (loading) return
-    const requestId = requestIdRef.current + 1
-    requestIdRef.current = requestId
+    const signal = material.begin(revision)
+    if (!signal) return
     setLoading(true)
     setError(null)
     setResult(null)
     setSelected(null)
 
     try {
-      const res = await extractTargets(text)
-      if (requestIdRef.current !== requestId) return
-      setResult(res)
+      const res = await extractTargets(text, signal)
+      if (material.accept(signal, res)) setResult(res)
     } catch (err) {
-      if (requestIdRef.current === requestId) setError(apiErrorMessage(err))
+      if (!signal.aborted) setError(apiErrorMessage(err))
     } finally {
-      if (requestIdRef.current === requestId) setLoading(false)
+      if (!signal.aborted) setLoading(false)
     }
   }
 
@@ -218,9 +234,9 @@ export default function TargetPicker({
 
   useEffect(() => {
     return () => {
-      requestIdRef.current += 1
+      material.replace('')
     }
-  }, [])
+  }, [material])
 
   const handleCustomConfirm = () => {
     const title = customTitle.trim()
@@ -236,8 +252,7 @@ export default function TargetPicker({
       confidence: 0.6,
       lens: customLens,
     }
-    const candidates = [...(result?.candidates ?? []), custom]
-    onConfirm(custom, text, candidates, candidates.length - 1, arxivUrl.trim() || undefined)
+    confirm(custom)
   }
 
   const cleanedLength = text.replace(/\s+/g, '').length
@@ -380,7 +395,7 @@ export default function TargetPicker({
                 </span>
                 <button
                   type="button"
-                  onClick={clearFile}
+                  onClick={() => replaceText('')}
                   className="btn btn-ghost h-8 shrink-0 px-2 text-xs"
                 >
                   Clear
@@ -407,7 +422,7 @@ export default function TargetPicker({
           >
             <textarea
               value={text}
-              onChange={(e) => setText(e.target.value)}
+              onChange={(e) => replaceText(e.target.value)}
               maxLength={MAX_PAPER_CHARS}
               rows={10}
               aria-label="Material text"
@@ -501,11 +516,11 @@ export default function TargetPicker({
                 key={`${candidate.title}-${i}`}
                 role="button"
                 tabIndex={0}
-                onClick={() => setSelected(i)}
+                onClick={() => select(i)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault()
-                    setSelected(i)
+                    select(i)
                   }
                 }}
                 className={`panel relative w-full cursor-pointer p-4 text-left transition-colors ${
@@ -557,18 +572,8 @@ export default function TargetPicker({
             ))}
             <button
               type="button"
-              disabled={selected === null}
-              onClick={() => {
-                if (selected !== null) {
-                  onConfirm(
-                    result.candidates[selected],
-                    text,
-                    result.candidates,
-                    selected,
-                    arxivUrl.trim() || undefined,
-                  )
-                }
-              }}
+              disabled={selected === null || !text.trim()}
+              onClick={() => selected !== null && confirm(selected)}
               className="btn btn-primary mt-1 h-10 w-full md:h-8 md:w-auto"
             >
               Build the graph with this goal
@@ -603,7 +608,7 @@ export default function TargetPicker({
             </select>
             <button
               type="button"
-              disabled={customTitle.trim().length === 0}
+              disabled={!customTitle.trim() || !text.trim()}
               onClick={handleCustomConfirm}
               className="btn btn-secondary h-10 shrink-0 md:h-8"
             >
@@ -655,7 +660,10 @@ export default function TargetPicker({
               <button
                 key={example.title}
                 type="button"
-                onClick={() => onLoadSample(example.graph)}
+                onClick={() => {
+                  material.replace('')
+                  onLoadSample(example.graph)
+                }}
                 className="panel p-4 text-left transition-colors hover:border-peach-300"
               >
                 <span className="badge badge-accent">{example.lensLabel}</span>
