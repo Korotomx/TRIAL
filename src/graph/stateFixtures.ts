@@ -108,7 +108,8 @@ export const stateFixtureGraph: GraphData = {
       status: 'contested',
       confidence: 0.7,
       mastery: 'unknown',
-      childrenLoaded: true,
+      // Plan supplied evidence, but this node still accepts a focused expansion.
+      childrenLoaded: false,
     },
     {
       id: 's-pro',

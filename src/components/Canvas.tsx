@@ -9,7 +9,8 @@ import {
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { DEAD_END_STATUSES } from '../../functions/app/contract.ts'
-import { createController, type Outcome } from '../state/controller'
+import { createLearningController, withdrawalOptions } from '../graph/learningState'
+import type { Outcome } from '../state/controller'
 import { availableActions } from '../state/availableActions'
 import { layoutGraph, type GraphNodeFlow } from '../graph/layout'
 import { stateFixtureGraph } from '../graph/stateFixtures'
@@ -44,13 +45,10 @@ import {
   saveSnapshot,
   type PrereqSnapshot,
 } from '../lib/persistence'
-import {
-  deriveReadyParents,
-  getFinalChain,
-} from '../graph/derivation'
+import { getFinalChain } from '../graph/derivation'
 import GraphNodeCard from './GraphNode'
 import RoutedEdge from './RoutedEdge'
-import Inspector from './Inspector'
+import Inspector, { MasteryButtons } from './Inspector'
 import DerivationPanel from './DerivationPanel'
 import EvidenceDrawer, { EvidencePopover } from './EvidenceDrawer'
 import NodeActionMenu from './NodeActionMenu'
@@ -126,7 +124,7 @@ function collectSubtree(graph: GraphData, rootId: string): Subtree {
 }
 
 export default function Canvas() {
-  const [controller] = useState(() => createController(
+  const [controller] = useState(() => createLearningController(
     { expandNode, fetchFigures },
     (outcome, intent) => commitOutcome(outcome, intent.parent, intent.explain),
     count => showToast(count === null
@@ -199,10 +197,10 @@ export default function Canvas() {
         .map((n) => n.id)
         .filter(
           (id) =>
-            neededIds.has(id) && mastery[id] !== 'skip' && (!scope || scope.has(id)),
+            !scope || scope.has(id) || mastery[id] === 'skip',
         ),
     )
-  }, [graph, mastery, neededIds, onlyMainline])
+  }, [graph, mastery, onlyMainline])
 
   useEffect(() => {
     if (!graph) return
@@ -278,19 +276,12 @@ export default function Canvas() {
         8,
         Math.min(nr.right - wr.left + 12, wr.width - 328),
       )
-      const y = Math.max(8, Math.min(nr.top - wr.top, wr.height - 308))
+      const y = Math.max(8, Math.min(nr.top - wr.top, wr.height - 468))
       setNodeMenu({ nodeId: menu, x, y })
     }
     const timer = window.setTimeout(find, 450)
     return () => window.clearTimeout(timer)
   }, [graph])
-
-  useEffect(() => {
-    if (!graph) return
-    const result = deriveReadyParents(graph, mastery, derived, edgeChecks)
-    if (!result.changed) return
-    controller.project(workspace, { derived: result.derived, mastery: result.mastery })
-  }, [controller, graph, mastery, derived, edgeChecks])
 
   useEffect(() => {
     if (!graph) return
@@ -518,7 +509,7 @@ export default function Canvas() {
     if (!wrap) return
     const r = wrap.getBoundingClientRect()
     const W = 320
-    const H = 300
+    const H = 460
     const x = Math.max(
       8,
       Math.min(clientX - r.left + 12, r.width - W - 8),
@@ -588,7 +579,7 @@ export default function Canvas() {
       return {
         ...n,
         selected: n.id === selectedNodeId,
-        style: dimmed ? { opacity: 0.35 } : undefined,
+        style: dimmed || !neededIds.has(n.id) || mastery[n.id] === 'skip' ? { opacity: 0.35 } : undefined,
         data,
       }
     })
@@ -649,14 +640,27 @@ export default function Canvas() {
       return { ...e, data }
     })
 
-  const handleToggleKnown = (id: string) =>
-    controller.mark(id, mastery[id] === 'known' ? 'unknown' : 'known')
-  const handleMarkSkip = (id: string) => controller.mark(id, 'skip')
+  const masteryButtons = (node: GraphNode) => (
+    <MasteryButtons
+      key={JSON.stringify([node.id, mastery[node.id], derived[node.id]])}
+      node={node}
+      graph={graph}
+      value={mastery[node.id]}
+      derived={!!derived[node.id]}
+      steps={mastery[node.id] === 'known' ? withdrawalOptions(workspace, node.id) : []}
+      onMark={(value, step) => {
+        controller.mark(node.id, value, step)
+        setNodeMenu(null)
+      }}
+    />
+  )
   const handleToggleCheck = (id: string) => controller.toggle('edgeChecks', id)
   const handleToggleContradiction = (id: string) => controller.toggle('contradictionAcks', id)
 
   const handleChildUnknown = (id: string) => {
-    controller.mark(id, 'unknown')
+    if (!withdrawalOptions(workspace, id).length) controller.mark(id, 'unknown')
+    else showToast('Choose the step to withdraw in the inspector.')
+    if (!visibleIds.has(id)) setOnlyMainline(false)
     setPanelTab('inspector')
     setSelectedNodeId(id)
     setFocusEdgeId(null)
@@ -985,13 +989,12 @@ Pinch to zoom · drag to pan
               onToggleCheck={handleToggleCheck}
               onToggleContradiction={handleToggleContradiction}
               onChildUnknown={handleChildUnknown}
+              onRecover={id => controller.mark(id, 'unknown')}
               onFocusStep={setFocusEdgeId}
             />
           }
           onClose={() => setSelectedNodeId(null)}
-          masteryState={selectedNode ? mastery[selectedNode.id] : 'unknown'}
-          onToggleKnown={() => selectedNode && handleToggleKnown(selectedNode.id)}
-          onMarkSkip={() => selectedNode && handleMarkSkip(selectedNode.id)}
+          masteryButtons={selectedNode && masteryButtons(selectedNode)}
           actions={actionsFor(selectedNode?.id ?? '')}
           expandError={
             selectedNode && expandError?.nodeId === selectedNode.id
@@ -1036,6 +1039,7 @@ Pinch to zoom · drag to pan
                 x={nodeMenu.x}
                 y={nodeMenu.y}
                 actions={actionsFor(menuNode.id)}
+                masteryButtons={masteryButtons(menuNode)}
                 focus={workspace.drafts[menuNode.id] ?? ''}
                 setFocus={value => controller.draft(menuNode.id, value)}
                 onExpand={() => {

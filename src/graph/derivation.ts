@@ -25,6 +25,8 @@ export interface ParentEligibility {
   reason:
     | 'ok'
     | 'derived'
+    | 'skipped'
+    | 'learning'
     | 'not_found'
     | 'not_loaded'
     | 'ineligible_status'
@@ -42,10 +44,19 @@ export function getIncoming(
   )
 }
 
+/** Loading metadata describes what was attempted, independently of proof readiness. */
+export function expansionState(graph: GraphData, node: GraphNode) {
+  if (node.frame) return 'explanation'
+  const incoming = graph.edges.some(edge => edge.to === node.id)
+  if (node.childrenLoaded) return incoming ? 'expanded' : 'empty'
+  return incoming ? 'partial' : 'unattempted'
+}
+
 function canDerive(edge: GraphEdge, nodes: Map<string, GraphNode>) {
   const parent = nodes.get(edge.to)
-  return isDerivationEdge(edge) && !nodes.get(edge.from)?.frame && !parent?.frame &&
-    !(parent?.status === 'insufficient_source' && edge.type === 'supports' && !edge.required)
+  const child = nodes.get(edge.from)
+  return !!parent && !!child && isDerivationEdge(edge) && !child.frame && !parent.frame &&
+    !(parent.status === 'insufficient_source' && edge.type === 'supports' && !edge.required)
 }
 
 function stepEdges(graph: GraphData, nodeId: string): GraphEdge[] {
@@ -62,10 +73,13 @@ function checkParent(
   if (!parent) {
     return { eligible: false, missing: [], skipped: [], reason: 'not_found' }
   }
-  if (!parent.childrenLoaded) {
-    return { eligible: false, missing: [], skipped: [], reason: 'not_loaded' }
+  if (mastery[nodeId] === 'skip') {
+    return { eligible: false, missing: [], skipped: [], reason: 'skipped' }
   }
-  if (INELIGIBLE_STATUSES.has(parent.status)) {
+  if (mastery[nodeId] === 'learning') {
+    return { eligible: false, missing: [], skipped: [], reason: 'learning' }
+  }
+  if (parent.frame || INELIGIBLE_STATUSES.has(parent.status)) {
     return {
       eligible: false,
       missing: [],
@@ -75,7 +89,9 @@ function checkParent(
   }
   const steps = stepEdges(graph, nodeId)
   if (steps.length === 0) {
-    return { eligible: false, missing: [], skipped: [], reason: 'no_steps' }
+    // A plan may already supply the steps before this node's own expansion.
+    const attempted = expansionState(graph, parent) !== 'unattempted'
+    return { eligible: false, missing: [], skipped: [], reason: attempted ? 'no_steps' : 'not_loaded' }
   }
   const missing: GraphNode[] = []
   const skipped: GraphNode[] = []
@@ -104,6 +120,11 @@ export function isParentEligible(
     return { eligible: false, missing: [], skipped: [], reason: 'derived' }
   }
   return checkParent(graph, nodeId, mastery)
+}
+
+/** An existing confirmation can always be withdrawn, even on a skipped path. */
+export function canToggleStep(edge: GraphEdge, mastery: Mastery, checks: EdgeCheckState) {
+  return checks[edge.id] === true || (mastery[edge.from] === 'known' && mastery[edge.to] !== 'skip')
 }
 
 export function isParentComplete(
@@ -203,64 +224,73 @@ export interface RecomputeResult {
   changed: boolean
 }
 
-export function recomputeDerived(
-  graph: GraphData,
-  mastery: Record<string, MasteryState>,
-  derived: DerivationState,
-  edgeChecks: EdgeCheckState,
-): RecomputeResult {
-  const nextDerived = { ...derived }
-  const nextMastery = { ...mastery }
-  let changed = false
-  let loop = true
-  while (loop) {
-    loop = false
-    for (const node of graph.nodes) {
-      if (nextDerived[node.id] !== true) continue
-      const eligibility = checkParent(graph, node.id, nextMastery)
-      if (
-        eligibility.eligible &&
-        isParentComplete(graph, node.id, edgeChecks)
-      ) {
-        continue
-      }
-      nextDerived[node.id] = false
-      if (nextMastery[node.id] === 'known') nextMastery[node.id] = 'unknown'
-      changed = true
-      loop = true
+type Mastery = Record<string, MasteryState>
+
+/** Compute from manual seeds only. Unproved cycles cannot bootstrap each other. */
+export function projectMastery(graph: GraphData, manual: Mastery, checks: EdgeCheckState) {
+  const mastery: Mastery = {}
+  const derived: DerivationState = {}
+  const byId = new Map(graph.nodes.map(n => [n.id, n]))
+  const remaining = new Map<string, number>()
+  const outgoing = new Map<string, string[]>()
+  const known: string[] = []
+  for (const node of graph.nodes) {
+    mastery[node.id] = manual[node.id] ?? 'unknown'
+    if (mastery[node.id] === 'known') known.push(node.id)
+  }
+  for (const edge of graph.edges) {
+    const parent = byId.get(edge.to)
+    if (!parent || !canDerive(edge, byId) || INELIGIBLE_STATUSES.has(parent.status)) continue
+    remaining.set(edge.to, (remaining.get(edge.to) ?? 0) + 1)
+    if (checks[edge.id] !== true) continue
+    const parents = outgoing.get(edge.from) ?? []
+    parents.push(edge.to)
+    outgoing.set(edge.from, parents)
+  }
+  for (const child of known) {
+    for (const parent of outgoing.get(child) ?? []) {
+      if (mastery[parent] !== 'unknown') continue
+      const count = remaining.get(parent)! - 1
+      remaining.set(parent, count)
+      if (count !== 0) continue
+      mastery[parent] = 'known'
+      derived[parent] = true
+      known.push(parent)
     }
   }
-  return { derived: nextDerived, mastery: nextMastery, changed }
+  return { mastery, derived }
 }
 
-export function deriveReadyParents(
-  graph: GraphData,
-  mastery: Record<string, MasteryState>,
-  derived: DerivationState,
-  edgeChecks: EdgeCheckState,
-): RecomputeResult {
-  const recomputed = recomputeDerived(graph, mastery, derived, edgeChecks)
-  const nextDerived = recomputed.derived
-  const nextMastery = recomputed.mastery
-  let changed = recomputed.changed
-  let loop = true
-  while (loop) {
-    loop = false
-    for (const node of graph.nodes) {
-      if (nextDerived[node.id] === true) continue
-      if (nextMastery[node.id] === 'skip') continue
-      const eligibility = checkParent(graph, node.id, nextMastery)
-      if (
-        !eligibility.eligible ||
-        !isParentComplete(graph, node.id, edgeChecks)
-      ) {
-        continue
-      }
-      nextDerived[node.id] = true
-      nextMastery[node.id] = 'known'
-      changed = true
-      loop = true
-    }
+/** Legacy snapshots store effective mastery. Strip derived marks before replay. */
+export function manualFromProjection(mastery: Mastery, derived: DerivationState): Mastery {
+  const manual = { ...mastery }
+  for (const id of Object.keys(derived)) {
+    if (derived[id] && manual[id] === 'known') delete manual[id]
   }
-  return { derived: nextDerived, mastery: nextMastery, changed }
+  return manual
+}
+
+function replay(graph: GraphData, mastery: Mastery, derived: DerivationState,
+  checks: EdgeCheckState, revokeOnly: boolean): RecomputeResult {
+  const proof = revokeOnly
+    ? { ...graph, edges: graph.edges.filter(e => derived[e.to]) } : graph
+  const next = projectMastery(proof, manualFromProjection(mastery, derived), checks)
+  let changed = false
+  for (const { id } of graph.nodes) {
+    if (derived[id] && !next.derived[id]) next.derived[id] = false
+    if (!!derived[id] !== !!next.derived[id] || (mastery[id] ?? 'unknown') !== next.mastery[id]) changed = true
+  }
+  return { ...next, changed }
+}
+
+/** Revoke invalid proofs in an effective snapshot, without deriving new parents. */
+export function recomputeDerived(graph: GraphData, mastery: Mastery,
+  derived: DerivationState, edgeChecks: EdgeCheckState): RecomputeResult {
+  return replay(graph, mastery, derived, edgeChecks, true)
+}
+
+/** Refresh an effective snapshot, including newly completed proofs. */
+export function deriveReadyParents(graph: GraphData, mastery: Mastery,
+  derived: DerivationState, edgeChecks: EdgeCheckState): RecomputeResult {
+  return replay(graph, mastery, derived, edgeChecks, false)
 }

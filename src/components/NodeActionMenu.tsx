@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import type { Actions } from '../state/availableActions'
 import type { GraphNode, NodeType } from '../types/graph'
 
@@ -20,6 +20,7 @@ interface NodeActionMenuProps {
   x: number
   y: number
   actions: Actions
+  masteryButtons: ReactNode
   focus: string
   setFocus: (value: string) => void
   onExpand: () => void
@@ -34,6 +35,7 @@ export default function NodeActionMenu({
   x,
   y,
   actions,
+  masteryButtons,
   focus,
   setFocus,
   onExpand,
@@ -60,7 +62,7 @@ export default function NodeActionMenu({
     >
       <div
         className="panel absolute w-[320px] border-ink-600 bg-ink-900 p-0 shadow-2xl"
-        style={{ left: x, top: y }}
+        style={{ left: x, top: y, maxHeight: `calc(100% - ${y + 8}px)`, overflowY: 'auto' }}
         onPointerDown={(e) => e.stopPropagation()}
         role="dialog"
         aria-label={`Actions for ${node.title}`}
@@ -128,6 +130,7 @@ export default function NodeActionMenu({
             )}
           </div>
 
+          {masteryButtons}
           <div className="mt-1 border-t border-ink-800 pt-3">
             <label
               className="field-label"
