@@ -936,6 +936,9 @@ html[data-landing] .app-header .text-mist-600 {
 }
 .study-sheet::backdrop { background: rgb(0 0 0 / 65%); }
 @media (max-width: 480px) {
+  .workspace > .panel:last-child > div { flex-wrap: wrap; min-width: 0; }
+  .workspace > .panel:last-child label { height: auto; min-height: 2.5rem; }
+  .workspace .study-tools > label { min-width: 0; max-width: 100%; }
   .study-plan { padding-inline: .5rem; }
   .study-item { padding: .75rem; }
   .study-tools .btn { min-height: 44px; }

@@ -1,16 +1,12 @@
 import { createController, type Workspace } from '../state/controller.ts'
-import type { GraphData, GraphNode } from '../types/graph.ts'
-import { canToggleStep, getSteps, manualFromProjection, projectMastery } from './derivation.ts'
+import type { LearningState, WorkspaceDraft } from '../lib/persistence.ts'
+import type { GraphData, GraphNode, Lens } from '../types/graph.ts'
+import { canToggleStep, getSteps, projectMastery } from './derivation.ts'
 import { invalidateChecks } from './state/merge.ts'
 
 type Mark = GraphNode['mastery']
-type Saved = Pick<Workspace, 'mastery' | 'derived' | 'edgeChecks' | 'contradictionAcks'>
-interface Present {
-  graph: GraphData | null
-  manualMastery: Record<string, Mark>
-  edgeChecks: Saved['edgeChecks']
-  contradictionAcks: Saved['contradictionAcks']
-}
+type Saved = Pick<WorkspaceDraft, 'initial' | 'present'>
+type Present = Omit<LearningState, 'graph'> & { graph: GraphData | null }
 interface Timeline {
   initial: GraphData | null
   present: Present
@@ -23,15 +19,13 @@ function empty(graph: GraphData | null): Present {
 }
 
 function begin(graph: GraphData | null, saved?: Saved): Timeline {
+  if (saved) return { initial: saved.initial, present: saved.present, past: [] }
   const present = empty(graph)
   if (graph) {
-    const manual = saved && manualFromProjection(saved.mastery, saved.derived)
     for (const node of graph.nodes) {
-      const mark = manual ? manual[node.id] : node.derived ? undefined : node.mastery
+      const mark = node.derived ? undefined : node.mastery
       if (mark && mark !== 'unknown') present.manualMastery[node.id] = mark
     }
-    present.edgeChecks = saved?.edgeChecks ?? {}
-    present.contradictionAcks = saved?.contradictionAcks ?? {}
   }
   return { initial: graph, present, past: [] }
 }
@@ -157,7 +151,7 @@ export function createLearningController(...args: Parameters<typeof createContro
   let body = ''
   let timeline = begin(null)
   const listeners = new Set<() => void>()
-  let view = { ...transport.getSnapshot(), ...timeline.present }
+  let view = { ...transport.getSnapshot(), ...timeline.present, initial: timeline.initial, present: timeline.present }
   let syncing = false
   let editingMicro = false
   let importing: Saved | undefined
@@ -169,7 +163,7 @@ export function createLearningController(...args: Parameters<typeof createContro
       : project(next.present)
     timeline = next
     view = {
-      ...state, ...timeline.present, ...effective,
+      ...state, ...timeline.present, ...effective, initial: timeline.initial, present: timeline.present,
       canUndo: timeline.past.length > 0 || !!timeline.beforeReset,
     }
     syncing = true
@@ -197,7 +191,7 @@ export function createLearningController(...args: Parameters<typeof createContro
   function open(graph: GraphData | null, text: string, strict = false, mode: Workspace['mode'] = 'live', saved?: Saved) {
     body = text
     importing = saved
-    try { transport.open(graph, text, strict, mode) } finally { importing = undefined }
+    try { transport.open(saved?.present.graph ?? graph, text, strict, mode) } finally { importing = undefined }
   }
   function start(...params: Parameters<typeof transport.start>) {
     body = params[1]
@@ -213,6 +207,15 @@ export function createLearningController(...args: Parameters<typeof createContro
     }
     return transport.expand(...params)
   }
+  async function ask(id: string, focus: string, lens?: Lens) {
+    const flight = expand(id, { focus, lens })
+    if (typeof flight === 'string') return false
+    const started = view.operation
+    await flight
+    const finished = view.operation
+    return finished.status === 'idle' && finished.generation === started.generation && finished.token === started.token
+  }
+
   function travel(reset: boolean) {
     const next = restore(timeline, reset)
     // Invalidate in-flight requests before publishing the restored checkpoint.
@@ -242,7 +245,7 @@ export function createLearningController(...args: Parameters<typeof createContro
     },
     getSnapshot: () => view,
     open, start, leave: () => open(null, ''),
-    expand, retry: transport.retry, draft: transport.draft,
+    expand, ask, retry: transport.retry, draft: transport.draft,
     setStrict: transport.setStrict,
     setMicro(...params: Parameters<typeof transport.setMicro>) {
       editingMicro = true

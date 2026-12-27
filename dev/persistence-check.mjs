@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
-import { createRepository, stableHash, keyForTarget, keyForSample, resumeSnapshot, saveSnapshot,
-  startWorkspace, workspaces } from '../src/lib/persistence.ts'
+import { createRepository, stableHash, keyForTarget, keyForSample, workspaces } from '../src/lib/persistence.ts'
 import { INDEX_KEY } from '../src/state/repository.ts'
 
 class MemoryStorage {
@@ -318,20 +317,19 @@ assert.equal(store.getItem(delayed.key), null)
 assert.equal(open().load(elapsed.key).paperText, draft.paperText)
 
 globalThis.window = { localStorage: new MemoryStorage() }
-startWorkspace()
-assert(saveSnapshot(legacy))
-const first = workspaces.list()[0]
-startWorkspace()
-assert(saveSnapshot(legacy))
+const first = workspaces.create()
+first.schedule(draft)
+assert(workspaces.flush())
+assert(workspaces.create().save(draft))
 assert.equal(workspaces.list().length, 2)
-const continued = resumeSnapshot(first.key)
-assert(saveSnapshot({ ...continued, onlyMainline: true }))
+const continued = workspaces.resume(first.key)
+assert(continued.session.save({ ...continued.snapshot, onlyMainline: true }))
 assert.equal(workspaces.list().length, 2)
 assert(workspaces.load(first.key).onlyMainline)
 assert.equal(window.localStorage.getItem(legacyKey), null)
 const manual = workspaces.create()
 assert(manual.save({ ...draft, present: { ...draft.present, manualMastery: { g: 'known', a: 'known' } } }))
-const projected = resumeSnapshot(manual.key)
-assert(saveSnapshot({ ...projected, derived: { g: true } }))
+const projected = workspaces.resume(manual.key)
+assert(projected.session.save({ ...projected.snapshot, derived: { g: true } }))
 assert.equal(workspaces.load(manual.key).present.manualMastery.g, 'known')
-console.log('persistence: identity, validation, migration, rollback, retry, flush and Canvas compatibility passed')
+console.log('persistence: identity, validation, migration, rollback, retry, flush and sessions passed')

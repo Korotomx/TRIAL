@@ -6,7 +6,7 @@ import {
 import { validateGraph } from '../../functions/app/validateGraph.ts'
 import { deriveReadyParents, getSteps } from '../graph/derivation.ts'
 import type { GraphData, GraphNode, Lens } from '../types/graph.ts'
-import { sameDocument, workspaceRepository, type WorkspaceSession } from '../state/repository.ts'
+import { workspaceRepository } from '../state/repository.ts'
 
 type Mastery = Record<string, GraphNode['mastery']>
 type Flags = Record<string, boolean>
@@ -222,51 +222,4 @@ export function createRepository(storage = () => window.localStorage, digest = s
 
 export const workspaces = createRepository()
 
-// Temporary adapter for Canvas before 07. Its deterministic key identifies only the
-// legacy payload format, never the destination. Picker starts a fresh session even
-// for the same candidate; a candidate change inside Canvas also rotates the ID.
-export interface PrereqSnapshot extends Omit<WorkspaceDraft, 'initial' | 'present'> {
-  version: 1
-  key: string
-  updatedAt: number
-  target: string
-  nodeCount: number
-  graph: GraphData
-  mastery: Mastery
-  derived: Flags
-  edgeChecks: Flags
-  contradictionAcks: Flags
-}
-
-let active: { session: WorkspaceSession; draft: WorkspaceDraft } | undefined
-
-export function startWorkspace() {
-  workspaces.flush()
-  active = undefined
-}
-
-export function resumeSnapshot(key: string, confirmed = false): PrereqSnapshot | null {
-  const result = workspaces.resume(key, confirmed)
-  if (!result) return null
-  const { session, snapshot } = result
-  active = { session, draft: snapshot }
-  const { graphMode, paperText, updatedAt, strictSource, onlyMainline, mastery, derived, present } = snapshot
-  const { graph, edgeChecks, contradictionAcks } = present
-  return { version: 1, key, target: graph.target, nodeCount: graph.nodes.length, graphMode, paperText,
-    updatedAt, strictSource, onlyMainline, graph, mastery, derived, edgeChecks, contradictionAcks }
-}
-
-export function saveSnapshot(value: PrereqSnapshot): boolean {
-  const { graph, graphMode, paperText, strictSource, onlyMainline, edgeChecks, contradictionAcks } = value
-  const prior = active?.draft
-  const same = prior && sameDocument({ graphMode, paperText, target: graph.target, lens: graph.lens }, prior)
-  const session = same && active ? active.session : workspaces.create()
-  const manualMastery = { ...value.mastery }
-  for (const [id, derived] of Object.entries(value.derived)) {
-    if (derived) manualMastery[id] = same ? prior.present.manualMastery[id] ?? 'unknown' : 'unknown'
-  }
-  const draft = { graphMode, paperText, strictSource, onlyMainline, initial: same ? prior.initial : graph,
-    present: { graph, manualMastery, edgeChecks, contradictionAcks } }
-  active = { session, draft }
-  return session.save(draft)
-}
+export type ResumedWorkspace = NonNullable<ReturnType<typeof workspaces.resume>>

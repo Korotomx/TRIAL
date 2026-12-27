@@ -300,11 +300,10 @@ export function workspaceRepository(storage: () => Storage, codec: Codec) {
     return ok
   }
 
-  function saveCrt(enabled: boolean) {
-    const key = 'backward-crt'
+  function savePreference(key: string, value: string) {
     const save = () => {
       try {
-        storage().setItem(key, enabled ? 'on' : 'off')
+        storage().setItem(key, value)
         pending.delete(key)
         return true
       } catch (error) {
@@ -317,12 +316,12 @@ export function workspaceRepository(storage: () => Storage, codec: Codec) {
     publish()
   }
 
-  function readCrt() {
+  function readPreference(key: string) {
     try {
-      return storage().getItem('backward-crt') !== 'off'
+      return storage().getItem(key)
     } catch (error) {
       failure(error)
-      return true
+      return null
     }
   }
 
@@ -335,7 +334,11 @@ export function workspaceRepository(storage: () => Storage, codec: Codec) {
   }
 
   return {
-    list, find, load, create, resume, remove, flush, retry, readCrt, saveCrt,
+    list, find, load, create, resume, remove, flush, retry,
+    readCrt: () => readPreference('backward-crt') !== 'off',
+    saveCrt: (enabled: boolean) => savePreference('backward-crt', enabled ? 'on' : 'off'),
+    readView: (): 'plan' | 'graph' => readPreference('backward-view') === 'graph' ? 'graph' : 'plan',
+    saveView: (view: 'plan' | 'graph') => savePreference('backward-view', view),
     getStatus: () => status,
     subscribe(listener: () => void) {
       listeners.add(listener)
