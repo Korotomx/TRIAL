@@ -6,9 +6,11 @@
 
 Turn any paper, lecture note, or transcript into a study plan backed by a prerequisite graph.
 
-<p>No login. No setup. Paste a paper and see what you're missing.</p>
+<p><strong>No install. No login. Open the live demo and paste a paper.</strong></p>
 
-[Live Demo](https://prereq-graph-za77za4aexl.qoder.zone/) · [Source](https://github.com/Korotomx/TRIAL) · [Deploy notes](DEPLOY.md)
+<a href="https://prereq-graph-za77za4aexl.qoder.zone/"><img alt="Open the live demo" src="https://img.shields.io/badge/Open%20Live%20Demo-prereq--graph--za77za4aexl.qoder.zone-8B5CF6?style=for-the-badge" /></a>
+
+<p><a href="https://prereq-graph-za77za4aexl.qoder.zone/">Live Demo</a> · <a href="https://github.com/Korotomx/TRIAL/issues/new/choose">Get Help / Report an Issue</a> · <a href="DEPLOY.md">Deploy notes</a> · <a href="docs/DEVELOPMENT.md">Developer docs</a></p>
 
 <sub>Built for the 2026 Qoder University Creativity Competition · StudyHack track</sub>
 
@@ -22,6 +24,46 @@ Turn any paper, lecture note, or transcript into a study plan backed by a prereq
 <img src="evidence/landing-1440-top.png" alt="Backward landing page" width="100%" />
 
 </div>
+
+## Try it now
+
+1. Open the **[Live Demo](https://prereq-graph-za77za4aexl.qoder.zone/)** — no account, no install, nothing to configure.
+2. Need material? Open **Built-in examples** under the text box and pick one (no API call needed), or paste any paper abstract / lecture notes / transcript.
+3. Press **Extract targets**, choose a goal, then **Build the graph**. You land on **Study Plan** with what to learn now, next, and later.
+
+Your material and progress stay in your browser's local storage; each new goal gets its own workspace under **Recent workspaces**. The only outbound request is to the LLM endpoint configured by the site owner.
+
+## What you get
+
+| | |
+|---|---|
+| **Study Plan first** | After picking a goal you see Now / Next / Later rows with concrete blockers instead of guessing where to start on a graph. |
+| **Derivation chain** | Every edge answers *"why is this needed?"*—no warrant, no edge. |
+| **Source-anchored** | Verbatim quote matching paired with a semantic judge; partial support is discounted. External knowledge is explicitly labeled, never fabricated as a quote. |
+| **Expandable** | Expand a Study Plan row to see its prerequisites, ask a focused question, or open the same item in Graph. |
+| **Knows when to stop** | Atomic facts, vague goals, and unsupported claims receive explicit states instead of forced decomposition. |
+| **Explanation frame fallback** | When a node cannot be broken down further, it expands into a *what / why / how* frame with explanatory edges. |
+| **No login** | Open the link, paste a paper, and go. Responsive down to 390px. |
+
+## See it
+
+**Study Plan** opens by default; **Graph** shows the same state as an interactive dependency map. The view switch remembers your choice in this browser.
+
+![Backward study plan view](evidence/study-plan-1440.png)
+
+| Transformer example (Graph) | 52-page PDF (Graph) |
+|---|---|
+| ![Transformer example dependency graph](evidence/swarm-graph-after-1440.png) | ![52-page PDF dependency graph](evidence/live-pdf-graph-1440.png) |
+
+## Use it in five steps
+
+1. **Add material** — Paste text, load a built-in example, or upload a `.pdf`, `.md`, or `.txt` file (up to 400k characters or 120 PDF pages).
+2. **Pick a goal** — Choose from up to three suggested targets or write your own.
+3. **Start with Now** — Study Plan groups prerequisites into Now, Next and Later. Each blocked item lists what it needs. Check the pending section for questions to clarify or requests to retry.
+4. **Work through a row** — Inspect the source, ask a question or mark progress. Switch to Graph to follow connections. Both views share your marks and checks. To withdraw a completed proof, choose the step to uncheck.
+5. **Export** — Download a Markdown learning plan in the same Now → Next → Later order.
+
+If saving fails, keep the tab open and use **Retry** after resolving the storage warning. **Resume** imports an older v1 backup into a new workspace.
 
 ## Why Backward?
 
@@ -40,45 +82,16 @@ Backward makes missing prerequisites explicit. Every node is either anchored to 
 | Where does it come from? | — | — | Verbatim quote + semantic judge |
 | What do I learn next? | Manual | Manual | Now / Next / Later, with blockers |
 
-## What you get
-
-| | |
-|---|---|
-| **Derivation chain** | Every edge answers *"why is this needed?"*—no warrant, no edge. |
-| **Source-anchored** | Verbatim quote matching paired with a semantic judge; partial support is discounted. External knowledge is explicitly labeled, never fabricated as a quote. |
-| **Expandable** | Expand a Study Plan row to see its prerequisites, ask a focused question, or open the same item in Graph. |
-| **Knows when to stop** | Atomic facts, vague goals, and unsupported claims receive explicit states instead of forced decomposition. |
-| **Explanation frame fallback** | When a node cannot be broken down further, it expands into a *what / why / how* frame with explanatory edges. |
-| **No login** | Open the link, paste a paper, and go. Responsive down to 390px. |
-
-## See it
-
-These screenshots show **Graph**. **Study Plan** opens by default. The view switch remembers your choice in this browser.
-
-| Transformer example | 52-page PDF |
-|---|---|
-| ![Transformer example dependency graph](evidence/swarm-graph-after-1440.png) | ![52-page PDF dependency graph](evidence/live-pdf-graph-1440.png) |
-
-## Use it in five steps
-
-1. **Add material** — Paste text or upload a `.pdf`, `.md`, or `.txt` file (up to 400k characters or 120 PDF pages).
-2. **Pick a goal** — Choose from up to three suggested targets or write your own.
-3. **Start with Now** — Study Plan groups prerequisites into Now, Next and Later. Each blocked item lists what it needs. Check the pending section for questions to clarify or requests to retry.
-4. **Work through a row** — Inspect the source, ask a question or mark progress. Switch to Graph to follow connections. Both views share your marks and checks. To withdraw a completed proof, choose the step to uncheck.
-5. **Export** — Download a Markdown learning plan in the same Now → Next → Later order.
-
-The browser saves your material and progress locally. Each new goal or example gets a separate workspace, even if you choose it again. Choose **Continue** under **Recent workspaces** to reopen a saved copy. **Resume** imports an older v1 backup into a new workspace. If saving fails, keep the tab open and use **Retry** after resolving the storage warning.
-
 ## How it works
 
 ```mermaid
 flowchart LR
-  M["Material: PDF / MD / TXT"] --> T["POST /targets"]
+  M["Material: PDF / MD / TXT / example"] --> T["POST /targets"]
   T --> G{"Confirm goal"}
   G --> P["POST /expand (mode = plan)"]
   P --> V["Validate, prune, reattach orphans"]
   V --> C["Citation verification: verbatim + semantic judge"]
-  C --> S["Study Plan and Graph"]
+  C --> S["Study Plan (default) and Graph"]
   S --> Q{"Expand or ask a question"}
   Q --> E["POST /expand (mode = children)"]
   E --> V
@@ -91,32 +104,20 @@ flowchart LR
 - Nodes without a valid quote are either labeled as external knowledge or pruned, with orphaned descendants automatically reattached to the nearest surviving ancestor.
 - When a node cannot be decomposed further, an explanation frame (*what / why / how*) takes over instead of hitting a dead end.
 
-## Quick start
+## Self-host it
 
-Requires **Node 20.19+ or 22.12+**.
+Backward is an online web app: a static React build plus a Deno function. To run your own copy:
 
-```bash
-git clone https://github.com/Korotomx/TRIAL.git
-cd TRIAL
-npm install
-npm run dev
-```
+1. Run `npm run build` — output is written to `dist/`.
+2. Publish `dist/` and `functions/` to [Qoder Sites](https://qoder.zone/) (or any host that serves static files and Deno functions).
+3. Configure the secrets below, then verify `/functions/v1/app/health`, `/targets`, and `/expand`.
+4. Open the public URL in a private window and check the layout at 390px width.
 
-Open http://localhost:5173.
+Detailed deploy notes and rollback history live in [DEPLOY.md](DEPLOY.md). Manual local development (Node 20.19+ / 22.12+, Deno, `.env`, tests) is in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
-> The dev server proxies `/functions` to the public deployment, so `npm run dev` spends the hosted demo's quota. The hosted demo uses a server-side key stored in Qoder Sites Secrets; it is never sent to the browser. For regular use, deploy your own `functions/`, set your own `LLM_API_KEY`, and update the proxy target in `vite.config.ts`.
+### Configuration
 
-Build for production:
-
-```bash
-npm run build
-```
-
-The backend is a Deno entrypoint (`functions/app/index.ts`, `Deno.serve`) running as a Qoder Sites Function; it is not started by `npm run dev`.
-
-## Configuration
-
-Keys are read server-side only (never shipped to the browser). Set the following secrets in Qoder Sites Functions:
+Keys are read server-side only and never shipped to the browser. In Qoder Sites set them as Functions secrets (their values also map to `.env` for local development):
 
 | Secret | Required | Purpose |
 |---|---|---|
@@ -130,44 +131,12 @@ Optional rate-limit overrides: `RATE_TARGETS_PER_HOUR=10`, `RATE_TARGETS_PER_DAY
 `GLOBAL_TARGETS_PER_DAY=150`, `RATE_EXPAND_PER_HOUR=60`, `RATE_EXPAND_PER_DAY=200`,
 `GLOBAL_EXPAND_PER_DAY=600`, `RATE_FIGURES_PER_HOUR=20`.
 
-## Deploy
+## Troubleshooting & help
 
-1. Run `npm run build` — output is written to `dist/`.
-2. Publish `dist/` and `functions/` to Qoder Sites.
-3. Configure the secrets above, then verify `/functions/v1/app/health`, `/targets`, and `/expand`.
-4. Open the public URL in an incognito window and verify the layout at a 390px viewport width.
-
-## Tests
-
-Run `npm run typecheck` for TypeScript and `npm run check` for all 22 offline Node checks. Each check runs in a separate process. The suite runs to completion and exits nonzero if any check fails.
-
-Run individual checks as needed. The CDP and live smoke tests require separate commands.
-
-```bash
-npm run check:controller # session cancellation, exact retries, material revisions and initial depth
-npm run check:learning-state # manual mastery, derivation, undo, reset and initial build
-npm run check:evidence-budget # evidence branches, frame roles, shared limits and drop counts
-npm run check:plan     # plan mode: 3-layer spine, orphan reattachment, cycles, external nodes
-npm run check:frame    # explanation-frame fallback
-npm run check:verify   # citation verification
-npm run check:expand   # main expansion path
-npm run check:rate     # rate limiting
-npm run check:ui       # mini graph, 390px layout and reduced motion (CDP)
-npm run smoke:live     # public smoke test
-```
-
-Run `npm run check:ui` on Windows with Google Chrome installed and the local dev server running at `http://localhost:5173/` (override with `UI_URL`).
-
-`dev/live-e2e.mjs` requires a **headed** Chrome instance, as the Qoder gateway blocks headless browsers.
-
-## Project layout
-
-```
-src/            React app: canvas, nodes, inspector, landing page, export
-functions/app/  Deno functions: targets, expand, verification, rate limiting
-dev/            Local checks and live smoke scripts
-evidence/       Screenshots, build and deploy logs
-```
+- **`403 BOT_DETECTED`** — The Qoder gateway blocks headless browsers; run live tests with headed Chrome.
+- **`500` from `/targets` or `/expand`** — Verify that `LLM_API_KEY`, `LLM_BASE_URL`, and `LLM_MODEL` are configured in Function secrets.
+- **`/functions/...` returns `404` locally** — Ensure the Vite proxy target points to a deployed instance or your local functions server.
+- **Something else** — [Open an issue](https://github.com/Korotomx/TRIAL/issues/new/choose) with the URL, browser, what you pasted, and any console error. A bug-report template asks for exactly that.
 
 ## Limits
 
@@ -176,17 +145,11 @@ evidence/       Screenshots, build and deploy logs
 - **Scope:** Backward maps prerequisite dependencies; it does not evaluate whether an argument itself is sound.
 - **Stateless backend:** No user accounts or database. Rate limits act as anti-abuse counters stored in memory per function instance.
 
-## Troubleshooting
-
-- **`403 BOT_DETECTED`** — The Qoder gateway blocks headless browsers; run live tests with headed Chrome.
-- **`500` from `/targets` or `/expand`** — Verify that `LLM_API_KEY`, `LLM_BASE_URL`, and `LLM_MODEL` are configured in Function secrets.
-- **`/functions/...` returns `404` locally** — Ensure the Vite proxy target in `vite.config.ts` points to a deployed Qoder Sites instance.
-
 ## Credits
 
 - Hero: after Van Gogh, *The Starry Night*, 1889 · public domain.
 - Fonts: Silkscreen, JetBrains Mono, Inter, Great Vibes via `@fontsource`.
-- Built and deployed with Qoder Sites.
+- Built and deployed with Qoder Sites. Visual style: this repo follows the open-source web-app pattern from our user-layer research (stable demo URL, deploy notes, screenshots and five usage steps) — not a desktop installer.
 
 ---
 
