@@ -528,7 +528,7 @@ export default function Canvas() {
       setAllEdges([])
     }
     setView(next)
-    workspaces.saveView(next)
+    if (!id) workspaces.saveView(next)
   }
 
   const setChecked = (field: 'edgeChecks' | 'contradictionAcks', id: string, value: boolean) => {
