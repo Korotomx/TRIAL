@@ -1,10 +1,13 @@
 import {
   DEAD_END_STATUSES, EDGE_TYPES, LENSES, STATUSES, TARGET_TYPES, TARGET_KINDS, MAX_TITLE_CHARS,
   MAX_TARGET_DETAIL_CHARS, MAX_REASON_CHARS, MAX_CANDIDATES, MAX_SUGGESTIONS, MAX_QUESTION_CHARS,
-  MAX_CHILDREN, MAX_EXTERNAL_CHILDREN, MAX_FIGURES, MAX_FIGURE_ID_CHARS, MAX_CAPTION_CHARS,
+  MAX_CHILDREN, PREFERRED_CHILDREN, MAX_EXTERNAL_TOTAL, MAX_EXTERNAL_DEPTH, MAX_EXTERNAL_CHILDREN,
+  MAX_FIGURES, MAX_FIGURE_ID_CHARS, MAX_CAPTION_CHARS, FRAME_SLOTS, FRAME_LABELS,
+  type FrameSlot, type ExpandChild, type GraphEdge, isVerificationSummary, verifiedSides,
   includes, isConfidence, isCount, isExpandChild, isGraphEdge, isNonEmptyString, isRecord, withinLimit,
-  type ExpandInput, type ExpandResponse, type FigureRef, type TargetsResponse, type VerificationSummary,
+  type ExpandInput, type ExpandResponse, type FigureRef, type TargetsResponse,
 } from '../../functions/app/contract.ts'
+import type { GraphData, GraphNode } from '../types/graph.ts'
 import { GraphValidationError, validateBatch } from '../../functions/app/validateGraph.ts'
 
 export type {
@@ -64,19 +67,17 @@ export function isTargetsResponse(data: unknown): data is TargetsResponse {
       isConfidence(c.confidence) && includes(LENSES, c.lens))
 }
 
-function isVerification(v: unknown): v is VerificationSummary {
-  return isRecord(v) && [v.checked, v.substringDropped, v.semanticDropped, v.partial,
-    v.unchecked, v.external, v.externalRefs, v.externalDropped].every(isCount)
-}
-
 export function isExpandResponse(data: unknown, input: ExpandInput): data is ExpandResponse {
   if (!isRecord(data) || data.ok !== true || !isNonEmptyString(data.parentId) || data.parentId !== input.node.id ||
       !includes(STATUSES, data.status) || !Array.isArray(data.children) ||
-      !Array.isArray(data.edges) || !isVerification(data.verification)) return false
+      !Array.isArray(data.edges) || !isVerificationSummary(data.verification)) return false
   const { children, edges, status, verification: v } = data
-  const max = input.mode === 'plan' ? MAX_CHILDREN : Math.min(MAX_CHILDREN, input.maxChildren)
+  if (data.externalDropped !== v.externalDropped) return false
+  const max = Math.min(MAX_CHILDREN, input.maxChildren ?? PREFERRED_CHILDREN)
   if (children.length > max || edges.length > children.length ** 2 * EDGE_TYPES.length ||
       !children.every(isExpandChild) || !edges.every(isGraphEdge)) return false
+  if (status === 'contested' && verifiedSides(data.parentId, children, edges).size < 2 && !data.stopReason) return false
+  if (children.some(c => c.frame) && (!DEAD_END_STATUSES.has(status) || !children.every(c => c.frame))) return false
   if (data.stopReason !== undefined && !withinLimit(data.stopReason, MAX_REASON_CHARS)) return false
   if (!children.length && !data.stopReason) return false
   if (status === 'ill_structured' && children.length) return false
@@ -88,16 +89,20 @@ export function isExpandResponse(data: unknown, input: ExpandInput): data is Exp
   if (data.externalFallback !== undefined && (data.externalFallback !== 'empty' || children.length)) return false
   if (data.externalOnly !== undefined && typeof data.externalOnly !== 'boolean') return false
   const external = children.filter(c => c.external)
-  if (external.length > MAX_EXTERNAL_CHILDREN || (input.allowExternal === false && external.length) ||
+  if (external.length > Math.max(0, MAX_EXTERNAL_TOTAL - (input.externalUsed ?? 0)) ||
+      external.length > MAX_EXTERNAL_CHILDREN || (input.allowExternal === false && external.length) ||
       (data.externalOnly && (!external.length || external.length !== children.length))) return false
   const originals = children.filter(c => !c.external && !c.frame)
   if (DEAD_END_STATUSES.has(status) && originals.length) return false
+  // checked counts all originals before allocation. A verified candidate can
+  // still lose its place to a required parent or the opposite contested side.
+  const surviving = v.checked - v.substringDropped - v.semanticDropped
   if (v.external !== external.length || v.externalRefs !== external.reduce((n, c) => n + (c.externalSources?.length ?? 0), 0) ||
-      v.checked !== originals.length + v.substringDropped + v.semanticDropped ||
-      v.partial + v.unchecked > originals.length) return false
+      surviving < originals.length || surviving > originals.length + v.budgetSkipped ||
+      v.partial + v.unchecked > surviving) return false
   try {
-    validateBatch(data.parentId, children, edges, input.mode ?? 'children')
-    return true
+    const order = validateBatch(data.parentId, children, edges, input.mode ?? 'children')
+    return validRelations(order.reverse(), children, edges, input.externalDepth ?? 0)
   } catch (error) {
     if (error instanceof GraphValidationError) return false
     throw error
@@ -108,8 +113,39 @@ export function extractTargets(paperText: string): Promise<TargetsResponse> {
   return postJson('/functions/v1/app/targets', { paperText }, isTargetsResponse)
 }
 
+function validRelations(order: string[], children: ExpandChild[], edges: GraphEdge[], initialDepth: number) {
+  const parent = order[0]
+  const slots = new Set<FrameSlot>()
+  const ids = new Set([parent, ...children.map(c => c.id)])
+  const pairs = new Set<string>()
+  for (const edge of edges) {
+    const key = JSON.stringify([edge.from, edge.to, edge.type])
+    if (ids.has(edge.id) || pairs.has(key)) return false
+    pairs.add(key)
+  }
+  const depths = new Map([[parent, initialDepth]])
+  for (const id of order.slice(1)) {
+    const child = children.find(c => c.id === id)!
+    const links = edges.filter(e => e.from === id)
+    if (child.frame) {
+      const slot = child.frameSlot
+      if (!slot || slots.has(slot) || links.length !== 1 || links[0].to !== parent ||
+          !links[0].frame || links[0].required || links[0].type !== slot) return false
+      slots.add(slot)
+    } else if (links.some(e => e.frame)) return false
+    const depth = Math.max(...links.map(e => depths.get(e.to)!)) + Number(!!child.external)
+    if (child.external && depth > MAX_EXTERNAL_DEPTH) return false
+    depths.set(id, depth)
+  }
+  return true
+}
+
 export function expandNode(input: ExpandInput): Promise<ExpandResponse> {
-  return postJson('/functions/v1/app/expand', input,
+  // Figures without a caption remain displayable but supply no model context.
+  const figureCaptions = Array.isArray(input.figureCaptions)
+    ? input.figureCaptions.filter(f => typeof f?.caption !== 'string' || f.caption.trim())
+    : input.figureCaptions
+  return postJson('/functions/v1/app/expand', { ...input, figureCaptions },
     (data): data is ExpandResponse => isExpandResponse(data, input))
 }
 
@@ -154,4 +190,42 @@ export function apiErrorMessage(err: unknown): string {
   }
   const code = err instanceof ApiError ? err.code : 'unknown'
   return ERROR_MESSAGES[code] ?? 'Request failed. Try again.'
+}
+
+// Keep role information on the edge after workspace IDs have been assigned.
+export function explanations(graph: GraphData) {
+  const nodes = new Map(graph.nodes.map(n => [n.id, n]))
+  return FRAME_SLOTS.flatMap(slot => graph.edges.flatMap(edge => {
+    const child = nodes.get(edge.from)
+    const parent = nodes.get(edge.to)
+    if (edge.type !== slot || !child || !parent || !(edge.frame || child.frame)) return []
+    return [{ child, parent, slot, label: FRAME_LABELS[slot], edge }]
+  }))
+}
+
+export function explanationMarkdown(graph: GraphData) {
+  const rows = explanations(graph)
+  if (!rows.length) return ''
+  return ['', '', '## 解释框架', '', ...rows.map(({ child, parent, slot, label }) =>
+    `- ${parent.title} · ${label} (${slot}) — ${child.title} · ${child.oneLine}${child.external ? '（外部，未核验）' : ''}`),
+  ].join('\n') + '\n'
+}
+
+// Extend the existing visibility traversal without changing the learning graph.
+export function includeContext(graph: GraphData, needed: Set<string>, mastery: Record<string, GraphNode['mastery']>) {
+  const incoming = new Map<string, GraphEdge[]>()
+  for (const edge of graph.edges) {
+    const list = incoming.get(edge.to) ?? []
+    list.push(edge)
+    incoming.set(edge.to, list)
+  }
+  const visible = new Set(needed)
+  for (const id of visible) {
+    for (const edge of incoming.get(id) ?? []) {
+      if (mastery[edge.from] === 'skip') continue
+      if (edge.type === 'requires' && (needed.has(id) || mastery[id] === 'known')) continue
+      visible.add(edge.from)
+    }
+  }
+  return visible
 }

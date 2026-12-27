@@ -57,8 +57,9 @@ export function validateGraph(graph: Graph): string[] {
 export function validateBatch(
   parentId: string, children: Graph['nodes'], edges: Graph['edges'], mode: ExpandMode,
 ) {
-  validateGraph({ nodes: [{ id: parentId, type: 'goal' }, ...children], edges })
+  const order = validateGraph({ nodes: [{ id: parentId, type: 'goal' }, ...children], edges })
   if (mode === 'children' && edges.some(e => e.to !== parentId)) {
     throw new GraphValidationError('wrong_parent')
   }
+  return order
 }

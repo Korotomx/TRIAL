@@ -8,10 +8,11 @@ import {
   type ReactFlowInstance,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import { DEAD_END_STATUSES, INITIAL_NODE_CAP, MAX_TOP_UPS } from '../../functions/app/contract.ts'
+import { DEAD_END_STATUSES, INITIAL_NODE_CAP, MAX_TOP_UPS, MAX_EXTERNAL_DEPTH, MAX_EXTERNAL_TOTAL } from '../../functions/app/contract.ts'
 import { buildRequest, type ExpansionOptions } from '../graph/state/expand'
 import { invalidateChecks, merge } from '../graph/state/merge'
-import { nextTopUp } from '../graph/state/depth'
+import { GraphValidationError } from '../../functions/app/validateGraph.ts'
+import { externalDepths, nextTopUp } from '../graph/state/depth'
 import { layoutGraph, type GraphNodeFlow } from '../graph/layout'
 import { stateFixtureGraph } from '../graph/stateFixtures'
 import {
@@ -27,6 +28,9 @@ import type {
 } from '../types/graph'
 import {
   apiErrorMessage,
+  explanations,
+  explanationMarkdown,
+  includeContext,
   expandNode,
   fetchFigures,
   type TargetCandidate,
@@ -220,7 +224,7 @@ export default function Canvas() {
   const neededIds = useMemo(
     () =>
       graph
-        ? computeNeededIds(graph, mastery, derived)
+        ? includeContext(graph, computeNeededIds(graph, mastery, derived), mastery)
         : new Set<string>(),
     [graph, mastery, derived],
   )
@@ -383,6 +387,12 @@ export default function Canvas() {
     options: ExpansionOptions = {},
   ): Promise<ExpandOutcome> => {
     const request = buildRequest(g, id, paperTextForCall, !strictSource, options)
+    const depths = externalDepths(g)
+    if ((request.externalUsed ?? 0) > MAX_EXTERNAL_TOTAL ||
+        g.nodes.some(n => Math.max(depths.get(n.id) ?? 0, n.externalDepth ?? 0) > MAX_EXTERNAL_DEPTH)) {
+      throw new GraphValidationError('budget')
+    }
+    request.externalDepth = depths.get(id)
     const res = await expandNode(request)
     return {
       ...merge(g, res, {
@@ -439,6 +449,8 @@ export default function Canvas() {
         setEmptyExpandIds((prev) => new Set(prev).add(nodeId))
       }
       showToast(explainFailed ? 'No external explanation this time' : 'No prerequisites found')
+    } else if (outcome.added.every(n => n.frame)) {
+      showToast('Added an explanation frame')
     } else {
       showToast(`Added ${outcome.added.length} prerequisite${outcome.added.length === 1 ? '' : 's'}`)
     }
@@ -1052,9 +1064,11 @@ export default function Canvas() {
         '\n\n> Goal completed with external knowledge (the source does not cover it)\n\n## Critical path',
       )
     }
-    downloadMarkdown(planFilename(graph.target), markdown)
+    downloadMarkdown(planFilename(graph.target), markdown + explanationMarkdown(graph))
   }
 
+  const frames = explanations(graph)
+  const unverified = graph.nodes.filter(n => n.status === 'contested' && n.stopReason)
   const goalDeadEnd =
     graphMode === 'live' &&
     goalNode !== null &&
@@ -1086,6 +1100,20 @@ export default function Canvas() {
 
   return (
     <div className="flex h-full flex-col gap-3">
+      {unverified.map(node => (
+        <p key={node.id} className="text-xs text-warning-400">{node.title} · {node.stopReason}</p>
+      ))}
+      {frames.length > 0 && (
+        <details className="max-h-40 overflow-auto rounded-xl border border-ink-700 p-3 text-xs text-mist-300">
+          <summary className="cursor-pointer font-medium">解释框架（{frames.length}）</summary>
+          {frames.map(({ child, parent, edge, label }) => (
+            <p key={edge.id} className="mt-2 leading-5">
+              <strong>{parent.title} · {label}</strong>　{child.title} · {child.oneLine}
+              {child.external && '（外部，未核验）'}
+            </p>
+          ))}
+        </details>
+      )}
       {goalDerived && (
         <div className="rounded-xl border border-success-400/40 bg-success-400/10 p-3">
           <p className="text-sm font-medium leading-5 text-success-400">

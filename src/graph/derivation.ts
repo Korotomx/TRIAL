@@ -1,3 +1,4 @@
+import { isDerivationEdge } from '../../functions/app/contract.ts'
 import type {
   DecompositionStatus,
   EdgeType,
@@ -9,8 +10,6 @@ import type { MasteryState } from './visibility'
 
 export type DerivationState = Record<string, boolean>
 export type EdgeCheckState = Record<string, boolean>
-
-const STEP_TYPES: EdgeType[] = ['requires', 'supports']
 
 const INELIGIBLE_STATUSES: ReadonlySet<DecompositionStatus> = new Set([
   'atomic_definition',
@@ -43,8 +42,15 @@ export function getIncoming(
   )
 }
 
+function canDerive(edge: GraphEdge, nodes: Map<string, GraphNode>) {
+  const parent = nodes.get(edge.to)
+  return isDerivationEdge(edge) && !nodes.get(edge.from)?.frame && !parent?.frame &&
+    !(parent?.status === 'insufficient_source' && edge.type === 'supports' && !edge.required)
+}
+
 function stepEdges(graph: GraphData, nodeId: string): GraphEdge[] {
-  return getIncoming(graph, nodeId, STEP_TYPES)
+  const nodes = new Map(graph.nodes.map(n => [n.id, n]))
+  return getIncoming(graph, nodeId).filter(edge => canDerive(edge, nodes))
 }
 
 function checkParent(
@@ -116,11 +122,11 @@ export interface ParentSteps {
 }
 
 export function getSteps(graph: GraphData, nodeId: string): ParentSteps {
-  const incoming = getIncoming(graph, nodeId)
+  const incoming = stepEdges(graph, nodeId)
   return {
     requiredSteps: incoming.filter((e) => e.type === 'requires'),
     supportSteps: incoming.filter((e) => e.type === 'supports'),
-    contradictions: incoming.filter((e) => e.type === 'contradicts'),
+    contradictions: getIncoming(graph, nodeId, ['contradicts']),
   }
 }
 
@@ -136,11 +142,11 @@ export function getFinalChain(
 ): FinalChain {
   const byId = new Map(graph.nodes.map((n) => [n.id, n]))
   const derivedIds = new Set(
-    graph.nodes.filter((n) => derived[n.id] === true).map((n) => n.id),
+    graph.nodes.filter((n) => !n.frame && derived[n.id] === true).map((n) => n.id),
   )
   const incoming = new Map<string, string[]>()
   for (const edge of graph.edges) {
-    if (edge.type !== 'requires' && edge.type !== 'supports') continue
+    if (!canDerive(edge, byId)) continue
     if (!derivedIds.has(edge.to)) continue
     const list = incoming.get(edge.to) ?? []
     list.push(edge.from)
@@ -175,7 +181,7 @@ export function getFinalChain(
   const edges = graph.edges
     .filter(
       (e) =>
-        (e.type === 'requires' || e.type === 'supports') &&
+        canDerive(e, byId) &&
         derivedIds.has(e.to) &&
         seen.has(e.from),
     )

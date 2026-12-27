@@ -105,6 +105,8 @@ assert.deepEqual(
   ['defines', 'derives', 'supports'],
   'frame edges use explanatory types',
 )
+assert.deepEqual(data.children.map(c => c.frameSlot), ['defines', 'supports', 'derives'])
+assert.ok(data.edges.every(e => e.frame && data.children.find(c => c.id === e.from).frameSlot === e.type))
 assert.ok(data.edges.every((e) => e.required === false), 'frame edges are not required')
 assert.ok(data.edges.every((e) => e.to === 'goal'))
 assert.equal(frameCalls, 1, 'frame originals skip the judge call')
