@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "typecheck": "tsc -b",
+    "check": "node -e \"const {spawnSync} = require('node:child_process'); for (const name of 'derivation examples export external figures file-text frame integration layout micro plan rate-limit states targets verify'.split(' ')) { const run = spawnSync(process.execPath, ['dev/' + name + '-check.mjs'], {stdio:'inherit'}); if (run.status !== 0) { console.error(name, run.error || run.signal || run.status); process.exitCode = 1 } }\"",
     "preview": "vite preview",
     "check:verify": "node dev/verify-check.mjs",
     "check:expand": "node dev/integration-check.mjs",

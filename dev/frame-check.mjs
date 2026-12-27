@@ -147,7 +147,7 @@ const targets = await handler(new Request('https://x.qoder.zone/functions/v1/app
 const targetData = await targets.json()
 assert.equal(targets.status, 200)
 assert.equal(targetData.recommended, 1, 'falls back to the most confident candidate')
-assert.ok(typeof targetData.note === 'string' && targetData.note.length > 0)
+assert.match(targetData.note, /继续.*解释/)
 
 globalThis.fetch = originalFetch
 console.log('frame: all checks passed')

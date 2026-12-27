@@ -540,10 +540,10 @@ export default function TargetPicker({
             <h2 className="text-sm font-medium text-mist-300">
               Choose a learning goal ({result.candidates.length} candidates)
             </h2>
-            {result.recommended === -1 && (
+            {(result.note || result.recommended === -1) && (
               <div className="rounded-lg border border-warning-400/40 bg-warning-400/10 p-3 text-sm leading-5 text-warning-400">
                 {result.note ??
-                  'This material reads like a set of facts. Add mechanism, process, or causal detail — or write a custom decomposable goal.'}
+                  'These goals are atomic. Choose one to continue with an explanation.'}
               </div>
             )}
             {result.candidates.map((candidate, i) => (
@@ -564,7 +564,7 @@ export default function TargetPicker({
                     : 'hover:border-ink-600'
                 }`}
               >
-                {i === result.recommended && candidate.decomposable && (
+                {i === result.recommended && (
                   <span className="badge badge-warning absolute right-3 top-3">
                     Recommended
                   </span>
