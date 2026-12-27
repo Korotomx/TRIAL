@@ -1,3 +1,4 @@
+import { selectFrontier } from '../src/graph/frontier.ts'
 import assert from 'node:assert/strict'
 import { sampleGraph } from '../src/graph/sample.ts'
 import { encoderSample } from '../src/graph/encoderSample.ts'
@@ -10,6 +11,13 @@ function checkGraph(graph, name) {
     graph.nodes.length >= 8 && graph.nodes.length <= 14,
     `${name}: node count ${graph.nodes.length} in 8..14`,
   )
+
+  const plan = selectFrontier(graph)
+  assert.ok(plan.now.length, name + ': has a learnable starting point')
+  assert.ok(!plan.orderedIds.includes(goals[0].id))
+  assert.deepEqual(selectFrontier({
+    ...graph, nodes: graph.nodes.toReversed(), edges: graph.edges.toReversed(),
+  }).orderedIds, plan.orderedIds)
 
   const ids = graph.nodes.map((n) => n.id)
   assert.equal(new Set(ids).size, ids.length, `${name}: node ids unique`)
