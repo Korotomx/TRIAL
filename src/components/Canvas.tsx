@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
   Background,
   Controls,
@@ -39,12 +39,10 @@ import {
   downloadMarkdown,
   planFilename,
 } from '../lib/exportMarkdown'
-import {
-  keyForSample,
-  keyForTarget,
-  saveSnapshot,
-  type PrereqSnapshot,
-} from '../lib/persistence'
+import { workspaces, type ResumedWorkspace } from '../lib/persistence'
+import type { WorkspaceSession } from '../state/repository'
+import { selectFrontier } from '../graph/frontier'
+import { PlanSwitch, StudyPlan, type PlanView, type StudyPlanProps } from './StudyPlan'
 import { getFinalChain } from '../graph/derivation'
 import GraphNodeCard from './GraphNode'
 import RoutedEdge from './RoutedEdge'
@@ -53,7 +51,7 @@ import DerivationPanel from './DerivationPanel'
 import EvidenceDrawer, { EvidencePopover } from './EvidenceDrawer'
 import NodeActionMenu from './NodeActionMenu'
 import DetailBar from './DetailBar'
-import TargetPicker from './TargetPicker'
+import TargetPicker, { StorageNotice } from './TargetPicker'
 
 const nodeTypes = { graphNode: GraphNodeCard }
 const edgeTypes = { routedEdge: RoutedEdge }
@@ -135,11 +133,21 @@ export default function Canvas() {
   const workspace = useSyncExternalStore(controller.subscribe, controller.getSnapshot)
   const {
     graph, mode: graphMode, strict: strictSource, mastery, derived, edgeChecks,
-    contradictionAcks, operation, report,
+    contradictionAcks, operation, report, initial, present,
   } = workspace
   const busy = operation.status !== 'idle' && operation.status !== 'failed'
   const expandError = operation.status === 'failed'
     ? { nodeId: operation.intent.parent, message: apiErrorMessage(operation.error) } : null
+  const failedId = expandError?.nodeId
+  const failedIds = useMemo(() => failedId ? new Set([failedId]) : undefined, [failedId])
+  const [view, setView] = useState<PlanView>(workspaces.readView)
+  const plan = useMemo(() => graph && view === 'plan'
+    ? selectFrontier(graph, { mastery, derived, edgeChecks, contradictionAcks, failedIds })
+    : null, [graph, view, mastery, derived, edgeChecks, contradictionAcks, failedIds])
+  const [merge, setMerge] = useState<StudyPlanProps['merge']>()
+  const planContainer = useRef<HTMLDivElement>(null)
+  const planScroll = useRef(0)
+  const [session, setSession] = useState<WorkspaceSession | null>(null)
   const [paperText, setPaperText] = useState(defaultPaperText)
   const [targetCandidates, setTargetCandidates] = useState<TargetCandidate[]>([])
   const [selectedCandidateIndex, setSelectedCandidateIndex] = useState(0)
@@ -152,10 +160,14 @@ export default function Canvas() {
   const microTimerRef = useRef<number | null>(null)
   const [justExpandedId, setJustExpandedId] = useState<string | null>(null)
   const justExpandedTimerRef = useRef<number | null>(null)
-  const [focusAfterLayout, setFocusAfterLayout] = useState<string[] | null>(null)
+  const focusAfterLayout = useRef<string[]>([])
+  const [revealedId, setRevealedId] = useState<string | null>(null)
 
   useEffect(() => {
+    const unbind = workspaces.bindPageHide()
     return () => {
+      unbind()
+      workspaces.flush()
       controller.leave()
       if (microTimerRef.current !== null) window.clearTimeout(microTimerRef.current)
       if (justExpandedTimerRef.current !== null) window.clearTimeout(justExpandedTimerRef.current)
@@ -176,12 +188,6 @@ export default function Canvas() {
   const [focusEdgeId, setFocusEdgeId] = useState<string | null>(null)
   const rfInstance = useRef<ReactFlowInstance<GraphNodeFlow, Edge> | null>(null)
 
-  const snapshotKey = graph
-    ? graphMode === 'sample'
-      ? keyForSample(graph.target)
-      : keyForTarget(graph.target)
-    : null
-
   const neededIds = useMemo(
     () =>
       graph
@@ -197,40 +203,39 @@ export default function Canvas() {
         .map((n) => n.id)
         .filter(
           (id) =>
-            !scope || scope.has(id) || mastery[id] === 'skip',
+            !scope || scope.has(id) || mastery[id] === 'skip' || id === revealedId,
         ),
     )
-  }, [graph, mastery, onlyMainline])
+  }, [graph, mastery, onlyMainline, revealedId])
+
+  useLayoutEffect(() => {
+    if (view === 'plan' && planContainer.current) planContainer.current.scrollTop = planScroll.current
+  }, [view, session])
+
+  function fitLayout(nodes: GraphNodeFlow[]) {
+    const flow = rfInstance.current
+    if (!flow) return // onInit handles the first layout after Graph mounts.
+    const focus = nodes.filter(n => focusAfterLayout.current.includes(n.id))
+    focusAfterLayout.current = []
+    void flow.fitView(focus.length
+      ? { nodes: focus, duration: 300, padding: 0.55, minZoom: 0.9, maxZoom: 1.2 }
+      : { padding: 0.22, minZoom: 0.82, maxZoom: 1.1 })
+  }
 
   useEffect(() => {
-    if (!graph) return
+    if (!graph || view !== 'graph') return
     let cancelled = false
-    layoutGraph(graph).then((result) => {
+    layoutGraph(graph).then(result => {
       if (cancelled) return
       setAllNodes(result.nodes)
       setAllEdges(result.edges)
-      const focusIds = focusAfterLayout
-      requestAnimationFrame(() => {
-        if (cancelled) return
-        if (focusIds && focusIds.length > 0) {
-          const focusNodes = result.nodes.filter((n) => focusIds.includes(n.id))
-          rfInstance.current?.fitView({
-            nodes: focusNodes,
-            duration: 300,
-            padding: 0.55,
-            minZoom: 0.9,
-            maxZoom: 1.2,
-          })
-          setFocusAfterLayout(null)
-        } else {
-          rfInstance.current?.fitView({ padding: 0.22, minZoom: 0.82, maxZoom: 1.1 })
-        }
+      const flow = rfInstance.current
+      if (flow) requestAnimationFrame(() => {
+        if (!cancelled && flow === rfInstance.current) fitLayout(result.nodes)
       })
     })
-    return () => {
-      cancelled = true
-    }
-  }, [graph])
+    return () => { cancelled = true }
+  }, [graph, view])
 
   useEffect(() => {
     if (selectedNodeId && !visibleIds.has(selectedNodeId)) {
@@ -252,6 +257,7 @@ export default function Canvas() {
 
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get('states') !== '1') return
+    setView('graph')
     controller.open(stateFixtureGraph, defaultPaperText, false, 'sample')
   }, [controller])
 
@@ -289,28 +295,24 @@ export default function Canvas() {
     if (goal && derived[goal.id] === true) setFocusEdgeId(null)
   }, [graph, derived])
 
-  const saveCurrent = useCallback(() => {
-    if (!graph || !snapshotKey) return
-    saveSnapshot({
-      version: 1, key: snapshotKey, target: graph.target, nodeCount: graph.nodes.length,
-      updatedAt: Date.now(), graph, mastery, derived, edgeChecks, contradictionAcks,
-      strictSource, onlyMainline, paperText, graphMode,
+  // Queue the immutable checkpoint immediately. The repository owns the 600ms timer.
+  useLayoutEffect(() => {
+    if (!session || !initial || !present.graph) return
+    session.schedule({
+      graphMode, paperText, initial, present: { ...present, graph: present.graph },
+      strictSource, onlyMainline,
     })
-  }, [
-    graph, snapshotKey, mastery, derived, edgeChecks, contradictionAcks,
-    strictSource, onlyMainline, paperText, graphMode,
-  ])
-
-  useEffect(() => {
-    const timer = setTimeout(saveCurrent, 600)
-    return () => clearTimeout(timer)
-  }, [saveCurrent])
+  }, [session, graphMode, paperText, initial, present, strictSource, onlyMainline])
 
   function showToast(message: string) {
     setToast({ key: Date.now(), message })
   }
 
   function commitOutcome(outcome: Outcome, nodeId: string, externalExplain = false) {
+    setMerge({
+      added: outcome.added.length, reused: outcome.reused.length,
+      changed: outcome.changedEdges.length, pruned: outcome.pruned,
+    })
     if (outcome.childrenCount) {
       setEmptyExpandIds(prev => {
         const next = new Set(prev)
@@ -333,8 +335,8 @@ export default function Canvas() {
       setJustExpandedId(null)
       justExpandedTimerRef.current = null
     }, 700)
-    if (outcome.added.length > 0) {
-      setFocusAfterLayout(outcome.added.map((n) => n.id))
+    if (outcome.added.length && rfInstance.current) {
+      focusAfterLayout.current = outcome.added.map(n => n.id)
     }
     const explainFailed =
       externalExplain &&
@@ -365,7 +367,9 @@ export default function Canvas() {
   const clearTransient = () => {
     if (microTimerRef.current !== null) window.clearTimeout(microTimerRef.current)
     if (justExpandedTimerRef.current !== null) window.clearTimeout(justExpandedTimerRef.current)
-    setFocusAfterLayout(null)
+    focusAfterLayout.current = []
+    setMerge(undefined)
+    setRevealedId(null)
     setMicroOverlayId(null)
     setJustExpandedId(null)
     setNodeMenu(null)
@@ -376,7 +380,12 @@ export default function Canvas() {
     setToast(null)
   }
 
-  const changeWorkspace = (text: string) => {
+  const changeWorkspace = (text: string, next: WorkspaceSession | null = workspaces.create()) => {
+    workspaces.flush()
+    setSession(next)
+    planScroll.current = 0
+    rfInstance.current = null
+    if (next) setView(workspaces.readView())
     clearTransient()
     setAllNodes([])
     setAllEdges([])
@@ -421,9 +430,8 @@ export default function Canvas() {
   }
 
   const handleBackToPicker = () => {
+    changeWorkspace(defaultPaperText, null)
     controller.leave()
-    saveCurrent()
-    changeWorkspace(defaultPaperText)
   }
 
   const handleLoadSample = (nextGraph: GraphData) => {
@@ -431,9 +439,9 @@ export default function Canvas() {
     controller.open(nextGraph, defaultPaperText, false, 'sample')
   }
 
-  const handleResume = (snapshot: PrereqSnapshot) => {
-    changeWorkspace(snapshot.paperText)
-    controller.open(snapshot.graph, snapshot.paperText, snapshot.strictSource, snapshot.graphMode, snapshot)
+  const handleResume = ({ session, snapshot }: ResumedWorkspace) => {
+    changeWorkspace(snapshot.paperText, session)
+    controller.open(snapshot.present.graph, snapshot.paperText, snapshot.strictSource, snapshot.graphMode, snapshot)
     setOnlyMainline(snapshot.onlyMainline)
   }
 
@@ -500,6 +508,33 @@ export default function Canvas() {
 
   const actionsFor = (id: string) => availableActions(workspace, id)
 
+  const handleView = (requested: PlanView, id?: string) => {
+    const next = id ? 'graph' : requested
+    if (view === next && !id) return
+    if (planContainer.current) planScroll.current = planContainer.current.scrollTop
+    setNodeMenu(null)
+    setEvidenceNodeId(null)
+    setFocusEdgeId(null)
+    setRevealedId(id ?? null)
+    if (id) {
+      setSelectedNodeId(id)
+      setPanelTab('inspector')
+      focusAfterLayout.current = [id]
+    }
+    if (next === 'plan') {
+      rfInstance.current = null
+      focusAfterLayout.current = []
+      setAllNodes([])
+      setAllEdges([])
+    }
+    setView(next)
+    workspaces.saveView(next)
+  }
+
+  const setChecked = (field: 'edgeChecks' | 'contradictionAcks', id: string, value: boolean) => {
+    if (!!controller.getSnapshot()[field][id] !== value) controller.toggle(field, id)
+  }
+
   const openNodeMenu = (
     clientX: number,
     clientY: number,
@@ -523,7 +558,7 @@ export default function Canvas() {
 
   const selectedNode =
     graph.nodes.find((n) => n.id === selectedNodeId) ?? null
-  const goalNode = graph.nodes.find((n) => n.id === 'goal') ?? null
+  const goalNode = graph.nodes.find((n) => n.type === 'goal') ?? null
   const goalDerived = goalNode !== null && derived[goalNode.id] === true
   const unackedContradictions = graph.edges.filter(
     (e) => e.type === 'contradicts' && contradictionAcks[e.id] !== true,
@@ -683,13 +718,13 @@ export default function Canvas() {
   const skipCount = Object.values(mastery).filter((m) => m === 'skip').length
 
   const handleExport = () => {
-    if (!graph) return
     let markdown = buildLearningPlanMarkdown(
       graph,
       mastery,
       derived,
       edgeChecks,
       contradictionAcks,
+      failedIds,
     )
     if (goalNode?.externalOnly) {
       markdown = markdown.replace(
@@ -700,6 +735,14 @@ export default function Canvas() {
     downloadMarkdown(planFilename(graph.target), markdown + explanationMarkdown(graph))
   }
 
+  const status = operation.status === 'fetchingFigures' ? 'Fetching arXiv figures…'
+    : operation.status === 'planning' ? 'Expanding the goal…'
+    : operation.status === 'toppingUp' ? 'Building prerequisite layers…'
+    : operation.status === 'expanding' ? 'Expanding prerequisites…'
+    : report ? `Initial plan · ${report.depth} layer${report.depth === 1 ? '' : 's'} · ${{
+      depth: 'Target depth reached', attempts: 'Top-up limit reached', budget: 'Node budget reached',
+      no_eligible: 'No eligible prerequisites', failed: 'Expansion failed', interrupted: 'Build interrupted',
+    }[report.reason]}` : undefined
   const frames = explanations(graph)
   const unverified = graph.nodes.filter(n => n.status === 'contested' && n.stopReason)
   const goalDeadEnd =
@@ -708,7 +751,7 @@ export default function Canvas() {
     goalNode.childrenLoaded &&
     DEAD_END_STATUSES.has(goalNode.status)
   const goalExpandFailed =
-    expandError?.nodeId === 'goal' && graph.nodes.length === 1
+    !!expandError && expandError.nodeId === goalNode?.id && graph.nodes.length === 1
   const showRecovery =
     (goalDeadEnd || goalExpandFailed) && goalNode?.externalOnly !== true
   const recoveryReason = goalExpandFailed
@@ -732,11 +775,13 @@ export default function Canvas() {
   )
 
   return (
-    <div className="flex h-full flex-col gap-3">
-      {unverified.map(node => (
+    <div className="workspace flex h-full min-w-0 flex-col gap-2 [overflow-wrap:anywhere]">
+      <StorageNotice />
+      {view === 'graph' && <PlanSwitch view="graph" onView={handleView} />}
+      {view === 'graph' && unverified.map(node => (
         <p key={node.id} className="text-xs text-warning-400">{node.title} · {node.stopReason}</p>
       ))}
-      {frames.length > 0 && (
+      {view === 'graph' && frames.length > 0 && (
         <details className="max-h-40 overflow-auto rounded-xl border border-ink-700 p-3 text-xs text-mist-300">
           <summary className="cursor-pointer font-medium">解释框架（{frames.length}）</summary>
           {frames.map(({ child, parent, edge, label }) => (
@@ -747,7 +792,7 @@ export default function Canvas() {
           ))}
         </details>
       )}
-      {goalDerived && (
+      {view === 'graph' && goalDerived && (
         <div className="rounded-xl border border-success-400/40 bg-success-400/10 p-3">
           <p className="text-sm font-medium leading-5 text-success-400">
             Goal reached: {graph.target}
@@ -763,7 +808,7 @@ export default function Canvas() {
         </div>
       )}
       {showRecovery && (
-        <div className="rounded-xl border border-warning-400/40 bg-warning-400/10 p-4">
+        <div className="max-h-[25vh] overflow-y-auto rounded-xl border border-warning-400/40 bg-warning-400/10 p-4">
           <p className="text-sm font-medium leading-5 text-warning-400">
             {goalExpandFailed
               ? 'Could not decompose this run'
@@ -795,7 +840,7 @@ export default function Canvas() {
                 key={`${candidate.title}-${index}`}
                 type="button"
                 onClick={() => handleSwitchCandidate(candidate, index)}
-                className="btn btn-sm btn-secondary h-10 md:h-7"
+                className="btn btn-sm btn-secondary h-auto min-h-10 max-w-full whitespace-normal py-2 md:min-h-7"
               >
                 {candidate.title}
               </button>
@@ -821,18 +866,9 @@ export default function Canvas() {
           </div>
         </div>
       )}
-      {(busy || report || (graphMode === 'live' && !showRecovery)) && (
+      {(!showRecovery || (view === 'graph' && status)) && (
         <div className="flex flex-wrap items-center gap-2 rounded-lg border border-ink-700 bg-ink-900/60 px-4 py-2 text-sm text-mist-300">
-          <span role="status">
-            {operation.status === 'fetchingFigures' ? 'Fetching arXiv figures…'
-              : operation.status === 'planning' ? 'Expanding the goal…'
-              : operation.status === 'toppingUp' ? 'Building prerequisite layers…'
-              : operation.status === 'expanding' ? 'Expanding prerequisites…'
-              : report && `Initial plan · ${report.depth} layer${report.depth === 1 ? '' : 's'} · ${{
-                depth: 'Target depth reached', attempts: 'Top-up limit reached', budget: 'Node budget reached',
-                no_eligible: 'No eligible prerequisites', failed: 'Expansion failed', interrupted: 'Build interrupted',
-              }[report.reason]}`}
-          </span>
+          {view === 'graph' && status && <span role="status">{status}</span>}
           {!showRecovery && (
             <>
               {otherCandidates.length > 0 && (
@@ -869,7 +905,29 @@ export default function Canvas() {
           </button>
         </div>
       )}
-      <div ref={canvasWrapRef} className="relative min-h-0 flex-1">
+      {plan ? (
+        <div key={session?.key} ref={planContainer} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+          <StudyPlan
+            plan={plan}
+            actionsFor={actionsFor}
+            onView={handleView}
+            withdrawalSteps={id => withdrawalOptions(controller.getSnapshot(), id)}
+            onMastery={controller.mark}
+            onExpand={handleExpandNode}
+            onExplain={handleExpandNode}
+            drafts={workspace.drafts}
+            onDraft={controller.draft}
+            onAsk={controller.ask}
+            onRetry={id => {
+              if (availableActions(controller.getSnapshot(), id).canRetry) void controller.retry()
+            }}
+            onCheck={(id, checked) => setChecked('edgeChecks', id, checked)}
+            onAcknowledge={(id, checked) => setChecked('contradictionAcks', id, checked)}
+            status={[status, expandError?.message].filter(Boolean).join(' · ')}
+            merge={merge}
+          />
+        </div>
+      ) : <div ref={canvasWrapRef} className="relative min-h-0 flex-1">
         <div className="dark absolute inset-0 overflow-hidden rounded-xl border border-ink-800 bg-ink-950">
           <div
             className="pointer-events-none absolute inset-0 z-0 bg-[radial-gradient(ellipse_70%_50%_at_50%_10%,rgb(232_182_156_/_0.05),transparent_70%)]"
@@ -878,15 +936,13 @@ export default function Canvas() {
           <p className="pointer-events-none absolute left-3 top-3 z-10 text-[11px] text-mist-500 md:hidden">
 Pinch to zoom · drag to pan
           </p>
-          {graph && (
-            <div className="pointer-events-auto absolute left-3 top-3 z-20 hidden max-w-[62%] items-center gap-2 rounded-full border border-ink-700 bg-ink-900/85 px-3 py-1.5 shadow-lg backdrop-blur md:flex">
-              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent-400" />
-              <span className="truncate text-xs text-mist-200" title={graph.target}>
-                {graph.target}
-              </span>
-              <span className="badge badge-neutral shrink-0">{graph.lens}</span>
-            </div>
-          )}
+          <div className="pointer-events-auto absolute left-3 top-3 z-20 hidden max-w-[62%] items-center gap-2 rounded-full border border-ink-700 bg-ink-900/85 px-3 py-1.5 shadow-lg backdrop-blur md:flex">
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent-400" />
+            <span className="truncate text-xs text-mist-200" title={graph.target}>
+              {graph.target}
+            </span>
+            <span className="badge badge-neutral shrink-0">{graph.lens}</span>
+          </div>
           <div className="pointer-events-none absolute right-3 top-3 z-20 hidden items-center gap-3 rounded-full border border-ink-700 bg-ink-900/80 px-3 py-1.5 text-[10px] text-mist-500 backdrop-blur md:flex">
             <span className="flex items-center gap-1.5">
               <span className="inline-block h-px w-5 bg-mist-500" /> Required
@@ -908,13 +964,11 @@ Pinch to zoom · drag to pan
               edges={displayEdges}
               nodeTypes={nodeTypes}
               edgeTypes={edgeTypes}
-              fitView
-              fitViewOptions={{ padding: 0.22, minZoom: 0.82, maxZoom: 1.1 }}
               onInit={(instance) => {
                 rfInstance.current = instance
-                requestAnimationFrame(() =>
-                  instance.fitView({ padding: 0.22, minZoom: 0.82, maxZoom: 1.1 }),
-                )
+                requestAnimationFrame(() => {
+                  if (instance === rfInstance.current) fitLayout(displayNodes)
+                })
               }}
               onNodeClick={(event, node) => {
                 setSelectedNodeId(node.data.node.id)
@@ -1060,7 +1114,7 @@ Pinch to zoom · drag to pan
               />
             )
           })()}
-      </div>
+      </div>}
       <DetailBar
         onlyMainline={onlyMainline}
         onOnlyMainlineChange={setOnlyMainline}
@@ -1072,9 +1126,12 @@ Pinch to zoom · drag to pan
         canUndo={workspace.canUndo || busy}
         onUndo={handleUndo}
         onReset={handleReset}
-        canExport={graph !== null}
+        canExport
         onExport={handleExport}
-        onOpenDerivation={() => handleTabChange('derivation')}
+        onOpenDerivation={() => {
+          handleView('graph')
+          handleTabChange('derivation')
+        }}
       />
     </div>
   )

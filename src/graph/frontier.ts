@@ -46,7 +46,7 @@ export interface Frontier {
   inactive: PlanRow[]
   evidence: PlanRow[]
   orderedIds: string[]
-  emptyReason: 'satisfied' | 'direct' | 'missing' | 'checks' | null
+  emptyReason: 'satisfied' | 'direct' | 'pending' | 'checks' | PlanRow['issue']
 }
 
 const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
@@ -71,6 +71,8 @@ function issueFor(row: PlanRow, state: LearningProjection): PlanRow['issue'] {
   const n = row.node
   if (state.failedIds?.has(n.id) || n.externalExplainError) return 'retry'
   if (n.status === 'ill_structured') return 'clarify'
+  // A generated goal is an anchor without its own quote. Its prerequisites supply the material.
+  if (n.type === 'goal' && row.incoming.some(r => r.kind === 'learning')) return null
   if (n.external ? n.oneLine.trim() : n.source?.quote.trim()) return null
   if (row.incoming.some(r => r.kind === 'frame' && (r.from.oneLine.trim() || r.from.source?.quote.trim()))) return null
   return 'missing'
@@ -155,7 +157,8 @@ export function selectFrontier(graph: GraphData, state: LearningProjection = {})
   plan.orderedIds = [...plan.now, ...plan.next, ...plan.later].map(r => r.node.id)
   if (!plan.orderedIds.length) {
     if (satisfied(goal)) plan.emptyReason = 'satisfied'
-    else if (plan.pending.length) plan.emptyReason = 'missing'
+    else if (goal.issue === 'retry' || goal.issue === 'clarify') plan.emptyReason = goal.issue
+    else if (plan.pending.length) plan.emptyReason = plan.pending.every(row => row.issue === 'missing') ? 'missing' : 'pending'
     else if (goal.incoming.some(r => r.checkable && !r.checked ||
       r.kind !== 'frame' && r.edge.type === 'contradicts' && !r.acknowledged)) plan.emptyReason = 'checks'
     else plan.emptyReason = goal.issue ? 'missing' : 'direct'

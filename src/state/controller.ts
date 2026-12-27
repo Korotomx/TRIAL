@@ -54,6 +54,7 @@ export interface Workspace extends Present {
 export type Outcome = ReturnType<typeof merge> & {
   status: ExpandResponse['status']
   childrenCount: number
+  pruned: number
   externalFallback?: 'empty'
 }
 interface Transport { expandNode: typeof expandNode; fetchFigures: typeof fetchFigures }
@@ -222,7 +223,9 @@ export function createController(
             const drafts = { ...state.drafts }
             if (intent.focus && drafts[intent.parent]?.trim() === intent.focus) delete drafts[intent.parent]
             publish({ ...next, drafts, report: null })
+            const v = response.verification
             if (current()) onManual?.({
+              pruned: v ? v.substringDropped + v.semanticDropped + v.budgetSkipped : 0,
               ...result, status: response.status, childrenCount: response.children.length,
               externalFallback: response.externalFallback,
             }, intent)

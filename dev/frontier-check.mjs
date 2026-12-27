@@ -59,6 +59,14 @@ for (const flagNode of [true, false]) {
 }
 const solo = { ...graph, nodes: [node('G')], edges: [] }
 assert.equal(selectFrontier(solo).emptyReason, 'direct')
+assert.equal(selectFrontier(solo, { failedIds: new Set(['G']) }).emptyReason, 'retry')
+assert.equal(selectFrontier({ ...solo, nodes: [{ ...node('G'), status: 'ill_structured' }] }).emptyReason, 'clarify')
+assert.equal(selectFrontier({ ...graph, nodes: graph.nodes.map(n =>
+  n.id === 'G' ? { ...n, source: null } : n) }).goal.issue, null)
+const denied = selectFrontier(replaceB({ source: { quote: 'B', support: 'no' } }))
+assert.equal(denied.goal.incoming.find(r => r.from.id === 'B').verification, 'unsupported')
+assert.equal(denied.goal.incoming.find(r => r.from.id === 'B').toggleable, false)
+assert.equal(selectFrontier(graph, { mastery: done }).goal.incoming.find(r => r.from.id === 'B').toggleable, true)
 assert.equal(selectFrontier({ ...solo, nodes: [{ ...node('G'), source: null }] }).emptyReason, 'missing')
 assert.equal(selectFrontier(graph, { mastery: done }).emptyReason, 'checks')
 assert.equal(selectFrontier(graph, { derived: { G: true } }).emptyReason, 'satisfied')

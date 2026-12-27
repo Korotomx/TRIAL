@@ -13,10 +13,8 @@ import { sampleGraph } from '../graph/sample'
 import { encoderSample } from '../graph/encoderSample'
 import type { GraphData, Lens } from '../types/graph'
 import {
-  resumeSnapshot,
-  startWorkspace,
   workspaces,
-  type PrereqSnapshot,
+  type ResumedWorkspace,
   type SnapshotMeta,
 } from '../lib/persistence'
 import ExpandableText from './ExpandableText'
@@ -65,7 +63,7 @@ interface TargetPickerProps {
     arxivUrl?: string,
   ) => void
   onLoadSample: (graph: GraphData) => void
-  onResume: (snapshot: PrereqSnapshot) => void
+  onResume: (resumed: ResumedWorkspace) => void
 }
 
 function formatTime(timestamp: number): string {
@@ -94,6 +92,30 @@ const builtInExamples: {
   },
 ]
 
+export function StorageNotice({ onRetry }: { onRetry?: () => void }) {
+  const status = useSyncExternalStore(workspaces.subscribe, workspaces.getStatus)
+  if (!status.warnings.length) return status.unsaved
+    ? <p role="status" className="text-xs text-mist-300">Saving changes…</p> : null
+  return (
+    <div role="alert" className="panel flex flex-wrap items-center gap-3 p-4 text-sm text-peach-300">
+      <div className="min-w-0 flex-1">
+        {status.warnings.map(code => <p key={code}>{{
+          unavailable: 'Browser storage is unavailable. Check site permissions.',
+          quota: 'Browser storage is full. Free up space to save your changes.',
+          corrupt: 'Some saved data is invalid or unsupported and has been ignored.',
+          conflict: 'Saved data conflicts with this workspace. No copy was overwritten.',
+          write: 'Could not verify the saved copy.',
+        }[code]}</p>)}
+        {status.unsaved && <p>Changes are still in memory. Retry before leaving.</p>}
+      </div>
+      <button type="button" className="btn btn-secondary" onClick={() => {
+        workspaces.retry()
+        onRetry?.()
+      }}>Retry</button>
+    </div>
+  )
+}
+
 export default function TargetPicker({
   onConfirm,
   onLoadSample,
@@ -108,7 +130,6 @@ export default function TargetPicker({
   const [customTitle, setCustomTitle] = useState('')
   const [customLens, setCustomLens] = useState<Lens>('concept')
   const [recent, setRecent] = useState(workspaces.list)
-  const status = useSyncExternalStore(workspaces.subscribe, workspaces.getStatus)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const scrollRootRef = useRef<HTMLDivElement | null>(null)
   const [material] = useState(createMaterial)
@@ -169,7 +190,6 @@ export default function TargetPicker({
     const valid = material.confirm(revision, result, choice)
     if (!valid) return
     material.replace('')
-    startWorkspace()
     onConfirm(valid.candidate, valid.text, valid.candidates, valid.index, arxivUrl.trim() || undefined)
   }
 
@@ -182,10 +202,10 @@ export default function TargetPicker({
         if (!confirmed) return
       }
     }
-    const snapshot = resumeSnapshot(entry.key, confirmed)
-    if (snapshot) {
+    const resumed = workspaces.resume(entry.key, confirmed)
+    if (resumed) {
       material.replace('')
-      onResume(snapshot)
+      onResume(resumed)
     } else {
       setRecent(workspaces.list())
     }
@@ -329,24 +349,7 @@ export default function TargetPicker({
             // original language preserved · warnings under the input
           </p>
         </div>
-        {status.warnings.length > 0 && (
-          <div role="alert" className="panel mt-4 flex flex-wrap items-center gap-3 p-4 text-sm text-peach-300">
-            <div className="min-w-0 flex-1">
-              {status.warnings.map(code => <p key={code}>{{
-                unavailable: 'Browser storage is unavailable. Check site permissions.',
-                quota: 'Browser storage is full. Free up space to save your changes.',
-                corrupt: 'Some saved data is invalid or unsupported and has been ignored.',
-                conflict: 'Saved data conflicts with this workspace. No copy was overwritten.',
-                write: 'Could not verify the saved copy.',
-              }[code]}</p>)}
-              {status.unsaved && <p>Changes are still in memory. Retry before leaving.</p>}
-            </div>
-            <button type="button" className="btn btn-secondary" onClick={() => {
-              workspaces.retry()
-              setRecent(workspaces.list())
-            }}>Retry</button>
-          </div>
-        )}
+        <StorageNotice onRetry={() => setRecent(workspaces.list())} />
         {recent.length > 0 && (
           <section aria-label="Recent workspaces" className="mt-4 max-h-64 overflow-y-auto">
             <p className="text-xs text-mist-500">Recent workspaces · Starting a target or example creates a new copy.</p>
@@ -693,7 +696,6 @@ export default function TargetPicker({
                 type="button"
                 onClick={() => {
                   material.replace('')
-                  startWorkspace()
                   onLoadSample(example.graph)
                 }}
                 className="panel p-4 text-left transition-colors hover:border-peach-300"

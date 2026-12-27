@@ -4,7 +4,7 @@
 
 **Don't start at chapter one. Start from the goal.**
 
-Turn any paper, lecture note, or transcript into a prerequisite graph you can actually follow.
+Turn any paper, lecture note, or transcript into a study plan backed by a prerequisite graph.
 
 <p>No login. No setup. Paste a paper and see what you're missing.</p>
 
@@ -38,7 +38,7 @@ Backward makes missing prerequisites explicit. Every node is either anchored to 
 | Structure | Hierarchy | Linear | Dependency graph |
 | Why is this node here? | — | Prose | Warrant on every edge |
 | Where does it come from? | — | — | Verbatim quote + semantic judge |
-| What do I learn next? | Manual | Manual | Click to expand or ask |
+| What do I learn next? | Manual | Manual | Now / Next / Later, with blockers |
 
 ## What you get
 
@@ -46,12 +46,14 @@ Backward makes missing prerequisites explicit. Every node is either anchored to 
 |---|---|
 | **Derivation chain** | Every edge answers *"why is this needed?"*—no warrant, no edge. |
 | **Source-anchored** | Verbatim quote matching paired with a semantic judge; partial support is discounted. External knowledge is explicitly labeled, never fabricated as a quote. |
-| **Expandable** | Opens with a 3-layer spine (topped up automatically when the model stops early). Click any node to dig deeper, or ask a question to surface the exact prerequisites needed to answer it. |
+| **Expandable** | Expand a Study Plan row to see its prerequisites, ask a focused question, or open the same item in Graph. |
 | **Knows when to stop** | Atomic facts, vague goals, and unsupported claims receive explicit states instead of forced decomposition. |
 | **Explanation frame fallback** | When a node cannot be broken down further, it expands into a *what / why / how* frame with explanatory edges. |
 | **No login** | Open the link, paste a paper, and go. Responsive down to 390px. |
 
 ## See it
+
+These screenshots show **Graph**. **Study Plan** opens by default. The view switch remembers your choice in this browser.
 
 | Transformer example | 52-page PDF |
 |---|---|
@@ -61,9 +63,11 @@ Backward makes missing prerequisites explicit. Every node is either anchored to 
 
 1. **Add material** — Paste text or upload a `.pdf`, `.md`, or `.txt` file (up to 400k characters or 120 PDF pages).
 2. **Pick a goal** — Choose from up to three suggested targets or write your own.
-3. **Inspect the spine** — Get a 3-layer prerequisite graph with the main path highlighted in gold.
-4. **Go deeper** — Click any node to see why it is needed and where it comes from; expand it further or ask a question directly.
-5. **Export** — Download the current graph as a Markdown learning plan.
+3. **Start with Now** — Study Plan groups prerequisites into Now, Next and Later. Each blocked item lists what it needs. Check the pending section for questions to clarify or requests to retry.
+4. **Work through a row** — Inspect the source, ask a question or mark progress. Switch to Graph to follow connections. Both views share your marks and checks. To withdraw a completed proof, choose the step to uncheck.
+5. **Export** — Download a Markdown learning plan in the same Now → Next → Later order.
+
+The browser saves your material and progress locally. Each new goal or example gets a separate workspace, even if you choose it again. Choose **Continue** under **Recent workspaces** to reopen a saved copy. **Resume** imports an older v1 backup into a new workspace. If saving fails, keep the tab open and use **Retry** after resolving the storage warning.
 
 ## How it works
 
@@ -74,15 +78,15 @@ flowchart LR
   G --> P["POST /expand (mode = plan)"]
   P --> V["Validate, prune, reattach orphans"]
   V --> C["Citation verification: verbatim + semantic judge"]
-  C --> S["3-layer spine"]
-  S --> Q{"Click a node or ask"}
+  C --> S["Study Plan and Graph"]
+  S --> Q{"Expand or ask a question"}
   Q --> E["POST /expand (mode = children)"]
   E --> V
-  S --> X["Export Markdown"]
+  S --> X["Export Now / Next / Later to Markdown"]
 ```
 
 - `/targets` extracts up to three decomposable goals along with reasons and confidence scores.
-- `plan` mode returns a compact tree (`key` / `parent` / `main`) in a single call, so the initial view is a usable spine rather than a lone root node.
+- `plan` mode returns a compact tree (`key` / `parent` / `main`) in the first call. Backward can make up to two follow-up requests to reach three prerequisite layers. You can mark progress while it builds.
 - Source-backed nodes normally require a verbatim quote from the material (at least 24 characters) and a semantic support check; partial support is multiplied by `0.7`.
 - Nodes without a valid quote are either labeled as external knowledge or pruned, with orphaned descendants automatically reattached to the nearest surviving ancestor.
 - When a node cannot be decomposed further, an explanation frame (*what / why / how*) takes over instead of hitting a dead end.

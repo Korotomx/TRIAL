@@ -9,8 +9,11 @@ export interface StudyPlanProps {
   plan: Frontier
   actionsFor: (id: string) => Actions
   onView: (view: PlanView, id?: string) => void
-  onMastery: (id: string, state: GraphNode['mastery']) => void
+  withdrawalSteps: (id: string) => { id: string; warrant: string }[]
+  onMastery: (id: string, state: GraphNode['mastery'], step?: string) => void
   onExpand: (id: string) => void
+  drafts: Record<string, string>
+  onDraft: (id: string, value: string) => void
   onAsk: (id: string, question: string, lens?: Lens) => Promise<boolean>
   onExplain: (id: string) => void
   onRetry: (id: string) => void
@@ -28,10 +31,16 @@ const sections = [
 const empty = {
   satisfied: '目标已满足或已跳过，可在目标行恢复。',
   direct: '没有未满足的前置，可以直接学习目标。',
+  retry: '目标操作失败，请查看目标行并重试。',
+  clarify: '目标需要澄清，请在目标行选择视角并缩小问题范围。',
+  pending: '请先处理下方待处理项。',
   missing: '缺少可用材料，请查看目标或待处理项。',
   checks: '学习前置已满足，尚需推导检查或争议确认。',
 }
 const issues = { clarify: '选择视角并收敛问题', retry: '操作失败，待重试', missing: '缺材料，需补充解释或追问' }
+const verificationLabels = {
+  verified: '已核验', partial: '部分支持', unchecked: '未核验', external: '外部知识', unsupported: '引文不支持',
+}
 const states = { unknown: '未掌握', learning: '学习中', known: '已懂', skip: '已跳过' }
 const button = 'btn btn-sm btn-secondary'
 const percent = (n: number) => Math.round(n * 100) + '%'
@@ -64,7 +73,7 @@ function Evidence({ relation: r, callbacks }: { relation: PlanRelation; callback
     ? FRAME_LABELS[edge.type as keyof typeof FRAME_LABELS] : null
   return <div className="study-relation">
     {slot && <h4>{slot}</h4>}
-    <strong>{from.title} → {to.title}</strong> · {edge.type} · {r.verification}
+    <strong>{from.title} → {to.title}</strong> · {edge.type} · {verificationLabels[r.verification]}
     <p>{edge.warrant}</p>
     <small>关系置信 {percent(edge.confidence)} · {from.effortMin == null ? '用时未知' : from.effortMin + ' min'}</small>
     <Source node={from} />
@@ -77,33 +86,26 @@ function Evidence({ relation: r, callbacks }: { relation: PlanRelation; callback
   </div>
 }
 
-function Question({ node, actions, onAsk }: {
-  node: GraphNode; actions: Actions; onAsk: StudyPlanProps['onAsk']
+function Question({ node, actions, callbacks }: {
+  node: GraphNode; actions: Actions; callbacks: StudyPlanProps
 }) {
-  const [draft, setDraft] = useState('')
-  const [error, setError] = useState(false)
+  const draft = callbacks.drafts[node.id] ?? ''
   const refine = node.status === 'ill_structured'
   return <form className="study-tools" onSubmit={async e => {
     e.preventDefault()
     const lens = new FormData(e.currentTarget).get('lens') as Lens | null
-    setError(false)
-    try {
-      if (await onAsk(node.id, draft.trim(), lens ?? undefined)) {
-        setDraft(current => current === draft ? '' : current)
-      } else setError(true)
-    } catch {
-      setError(true)
-    }
+    // The controller clears only the submitted text, including after a successful retry.
+    await callbacks.onAsk(node.id, draft.trim(), lens ?? undefined)
   }}>
     {refine && <select aria-label="选择视角" name="lens">
       {actions.lenses.map(lens => <option key={lens}>{lens}</option>)}
     </select>}
     <input aria-label={'追问 ' + node.title} placeholder={refine ? '缩小问题范围' : '想追问什么？'}
-      value={draft} onChange={e => setDraft(e.target.value)} />
+      value={draft} onChange={e => callbacks.onDraft(node.id, e.target.value)} />
     <button className={button} disabled={!draft.trim() || !(refine ? actions.canRefine : actions.canFocus)}>
       {refine ? '重新分析' : '追问'}
     </button>
-    {error && <span role="status">未成功，问题已保留。</span>}
+    {actions.canRetry && draft && <span role="status">未成功，问题已保留。</span>}
   </form>
 }
 
@@ -111,6 +113,8 @@ function Item({ row, callbacks }: { row: PlanRow; callbacks: StudyPlanProps }) {
   const { node, incoming, outgoing } = row
   const { id } = node
   const actions = callbacks.actionsFor(id)
+  const [withdraw, setWithdraw] = useState<'unknown' | 'learning' | null>(null)
+  const steps = withdraw && row.mastery === 'known' ? callbacks.withdrawalSteps(id) : []
   const [open, setOpen] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
   const dialog = useRef<HTMLDialogElement>(null)
@@ -122,10 +126,10 @@ function Item({ row, callbacks }: { row: PlanRow; callbacks: StudyPlanProps }) {
       {row.canTrace && actions.canExpand && ' · 可查前置'}</small>
     <h3>{node.title}</h3>
     <p>{node.oneLine}</p>
-    {row.issue && <p>{issues[row.issue]} {node.externalExplainError}</p>}
+    {row.issue && !(actions.expanding && row.issue === 'missing') && <p>{issues[row.issue]} {node.externalExplainError}</p>}
     {row.blockers.length > 0 && <p>尚需 {row.blockers.map(b => b.title).join('、')}</p>}
     {outgoing.map(r => <p key={r.edge.id}>
-      {r.kind === 'learning' ? '用于' : '关联'} {r.to.title} · {r.edge.warrant} · {r.verification}
+      {r.kind === 'learning' ? '用于' : '关联'} {r.to.title} · {r.edge.warrant} · {verificationLabels[r.verification]}
     </p>)}
     <div className="study-tools">
       <button className={button} aria-expanded={open}
@@ -154,14 +158,35 @@ function Item({ row, callbacks }: { row: PlanRow; callbacks: StudyPlanProps }) {
       })}
     </>}
     {node.questions?.map(q => <p key={q}>{q}</p>)}
-    {actions.live && !node.external && <Question node={node} actions={actions} onAsk={callbacks.onAsk} />}
+    {actions.live && !node.external && <Question node={node} actions={actions} callbacks={callbacks} />}
     <div className="study-tools" role="group" aria-label="学习状态">
       {(['known', 'learning', 'skip', 'unknown'] as const).map(value =>
         <button key={value} className={button} aria-pressed={row.mastery === value}
-          onClick={() => callbacks.onMastery(id, value)}>
+          onClick={() => {
+            if ((value === 'unknown' || value === 'learning') && callbacks.withdrawalSteps(id).length) {
+              setWithdraw(value)
+              return
+            }
+            setWithdraw(null)
+            callbacks.onMastery(id, value)
+          }}>
           {{ known: '标懂', learning: '学习', skip: '跳过', unknown: '恢复' }[value]}
         </button>)}
     </div>
+    {withdraw && steps.length > 0 && <div className="study-tools">
+      <label>选择要撤回的推导步骤以{withdraw === 'learning' ? '转为学习中' : '恢复为未掌握'}
+        <select value="" onChange={event => {
+          callbacks.onMastery(id, withdraw, event.target.value)
+          setWithdraw(null)
+        }}>
+          <option disabled value="">请选择步骤…</option>
+          {steps.map(step => <option key={step.id} value={step.id}>
+            {incoming.find(r => r.edge.id === step.id)?.from.title} · {step.warrant}
+          </option>)}
+        </select>
+      </label>
+      <button className={button} onClick={() => setWithdraw(null)}>取消</button>
+    </div>}
     <dialog className="study-sheet" aria-label={node.title} ref={dialog}
       onClose={() => trigger.current?.focus()}>
       <button className={button} onClick={() => dialog.current?.close()}>返回</button>
@@ -186,7 +211,7 @@ export function StudyPlan(props: StudyPlanProps) {
         {merge && <p>新增 {merge.added} · 复用 {merge.reused} · 改边 {merge.changed} · 被剪 {merge.pruned}</p>}
       </div>
     </header>
-    {plan.emptyReason && <p>{empty[plan.emptyReason]}</p>}
+    {plan.emptyReason && !(plan.emptyReason === 'missing' && props.actionsFor(plan.goal.node.id).expanding) && <p>{empty[plan.emptyReason]}</p>}
     <h2>目标</h2>
     <Item row={plan.goal} callbacks={props} />
     {sections.flatMap(([key, label]) => [
