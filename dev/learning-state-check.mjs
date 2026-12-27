@@ -321,4 +321,30 @@ live.mark('A', 'known')
 assert.ok(!current().derived.A && current().derived.goal)
 assert.equal(live.expand('A'), 'unavailable')
 
+// Marks made while the initial build is pending suppress that branch's top-up.
+{
+  const calls = []
+  const deferred = createLearningController({
+    expandNode(input) {
+      const { resolve, promise } = Promise.withResolvers()
+      calls.push({ input, resolve })
+      return promise
+    },
+  })
+  const building = deferred.start(root, 'text', false)
+  calls[0].resolve({
+    parentId: 'goal', status: 'structured',
+    children: [node('A'), node('B')],
+    edges: [edge('A', 'goal'), edge('B', 'goal')],
+  })
+  await tick()
+  assert.equal(calls.length, 2)
+  const b = deferred.getSnapshot().graph.nodes.find(n => n.title === 'B').id
+  deferred.mark(b, 'known')
+  calls[1].resolve({ parentId: calls[1].input.node.id, status: 'structured', children: [], edges: [], stopReason: 'none' })
+  await building
+  assert.equal(calls.length, 2)
+  assert.ok(calls.every(call => call.input.node.id !== b))
+}
+
 console.log('learning-state: source separation, proofs, history, baseline and cancellation passed')

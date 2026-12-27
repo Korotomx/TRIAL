@@ -167,6 +167,12 @@ export function createLearningController(...args: Parameters<typeof createContro
       ...state, ...timeline.present, ...effective,
       canUndo: timeline.past.length > 0 || !!timeline.beforeReset,
     }
+    syncing = true
+    try {
+      transport.project(transport.getSnapshot(), effective)
+    } finally {
+      syncing = false
+    }
     listeners.forEach(listener => listener())
   }
 

@@ -565,11 +565,9 @@ export default function Canvas() {
           : goalDerived
             ? chainNodeIds.has(n.id)
             : inSubtree,
-        canFetchExpand: actions.canExpand,
         expanding: actions.expanding || (!!node.externalExplainError && !actions.canExplain),
         onFetchExpand: () => void handleExpandNode(n.id),
         onOpenEvidence: () => setEvidenceNodeId(n.id),
-        canExplainExternal: actions.canExplain,
         onExplainExternal: () => void handleExpandNode(n.id),
         onChangeTarget: handleBackToPicker,
         figures: graph.figures ?? [],

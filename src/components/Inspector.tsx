@@ -650,7 +650,7 @@ export default function Inspector({
           This plan already has steps here. Ask another question from the node menu.
         </p>
       )}
-      {canExpand && actions.hint && (
+      {actions.hint && (
         <p className="mt-3 text-sm text-mist-500">{actions.hint}</p>
       )}
       {canExpand && (

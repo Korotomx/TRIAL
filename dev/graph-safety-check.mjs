@@ -175,11 +175,19 @@ assert.deepEqual([...depthFromGoal(context)], [['goal', 0]])
 assert.equal(nextTopUp(context).reason, 'no_eligible')
 const peers = structuredClone(second)
 peers.nodes.reverse()
+assert.equal(nextTopUp(peers).node.id, 'goal-c2')
+for (const node of peers.nodes) node.mastery = 'unknown'
 assert.equal(nextTopUp(peers).node.id, 'goal-c1')
 peers.nodes[0].main = true
 assert.equal(nextTopUp(peers).node.id, 'goal-c2')
 assert.equal(nextTopUp(peers, 10, new Set(['goal-c2'])).node.id, 'goal-c1')
 assert.equal(nextTopUp(peers, 10, new Set(['goal-c2', 'goal-c1'])).reason, 'attempts')
+// Marked known or skipped nodes are not auto-expanded.
+const marked = structuredClone(chain)
+marked.nodes.find(n => n.id === 'goal-c2').mastery = 'known'
+assert.equal(nextTopUp(marked).node.id, 'goal-c1')
+marked.nodes.find(n => n.id === 'goal-c1').mastery = 'skip'
+assert.equal(nextTopUp(marked).reason, 'no_eligible')
 // An external leaf at learning depth 3 must not block a shallower expandable node.
 const extChain = structuredClone(chain)
 extChain.nodes.push({

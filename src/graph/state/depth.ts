@@ -43,6 +43,7 @@ export function nextTopUp(
   graph: GraphData,
   remaining = INITIAL_NODE_CAP - graph.nodes.length,
   tried: ReadonlySet<string> = new Set(),
+  mastery: Readonly<Record<string, GraphNode['mastery']>> = {},
 ): Decision {
   const distances = depthFromGoal(graph)
   let depth = 0
@@ -50,8 +51,9 @@ export function nextTopUp(
   for (const candidate of graph.nodes) {
     const d = distances.get(candidate.id)
     if (d === undefined) continue
+    const mark = mastery[candidate.id] ?? candidate.mastery
     if (candidate.external || candidate.childrenLoaded || candidate.status !== 'structured' ||
-        candidate.type === 'goal') continue
+        candidate.type === 'goal' || mark === 'known' || mark === 'skip') continue
     depth = Math.max(depth, d)
     if (tried.has(candidate.id)) continue
     const best = node ? distances.get(node.id)! : -1

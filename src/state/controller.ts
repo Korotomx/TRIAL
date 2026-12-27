@@ -219,7 +219,7 @@ export function createController(
             remember()
             const drafts = { ...state.drafts }
             if (intent.focus && drafts[intent.parent]?.trim() === intent.focus) delete drafts[intent.parent]
-            publish({ ...next, drafts })
+            publish({ ...next, drafts, report: null })
             if (current()) onManual?.({
               ...result, status: response.status, childrenCount: response.children.length,
               externalFallback: response.externalFallback,
@@ -230,7 +230,9 @@ export function createController(
           const nextBaseline = baseline === state.graph ? result.graph : applyBatch(fresh(baseline), step, response).next.graph
           const past = history.map(p => applyBatch(p, step, response).next)
           const graph = result.graph
-          const decision = nextTopUp(graph, INITIAL_NODE_CAP - graph.nodes.length, new Set(intent.tried))
+          const decision = nextTopUp(
+            graph, INITIAL_NODE_CAP - graph.nodes.length, new Set(intent.tried), next.mastery,
+          )
           baseline = nextBaseline
           history = past
           if (!decision.node) {
