@@ -830,19 +830,6 @@ html[data-landing] .app-header .text-mist-600 {
   color: var(--color-mist-300);
 }
 
-.hero-pointers {
-  position: absolute;
-  z-index: 3;
-  bottom: 9%;
-  left: 5%;
-  width: min(26%, 360px);
-  height: auto;
-  pointer-events: none;
-  color: #ffe08a;
-  opacity: 0.95;
-  filter: drop-shadow(0 2px 4px rgb(0 0 0 / 0.85));
-}
-
 /* Study Plan */
 .study-plan {
   width: min(100%, 54rem);
