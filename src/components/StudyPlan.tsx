@@ -1,4 +1,4 @@
-import { FRAME_LABELS } from '../../functions/app/contract'
+import { FRAME_LABELS, MAX_FOCUS_CHARS } from '../../functions/app/contract'
 import { useRef, useState } from 'react'
 import type { Frontier, PlanRelation, PlanRow } from '../graph/frontier'
 import type { GraphNode, Lens } from '../types/graph'
@@ -101,7 +101,7 @@ function Question({ node, actions, callbacks }: {
       {actions.lenses.map(lens => <option key={lens}>{lens}</option>)}
     </select>}
     <input aria-label={'追问 ' + node.title} placeholder={refine ? '缩小问题范围' : '想追问什么？'}
-      value={draft} onChange={e => callbacks.onDraft(node.id, e.target.value)} />
+      maxLength={MAX_FOCUS_CHARS} value={draft} onChange={e => callbacks.onDraft(node.id, e.target.value)} />
     <button className={button} disabled={!draft.trim() || !(refine ? actions.canRefine : actions.canFocus)}>
       {refine ? '重新分析' : '追问'}
     </button>

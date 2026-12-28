@@ -7,6 +7,8 @@ import ts from 'typescript'
 import { createController } from '../src/state/controller.ts'
 import { availableActions } from '../src/state/availableActions.ts'
 import { createMaterial } from '../src/state/material.ts'
+import { MAX_FOCUS_CHARS } from '../functions/app/contract.ts'
+import { selectFrontier } from '../src/graph/frontier.ts'
 import { nextTopUp } from '../src/graph/state/depth.ts'
 import { expandNode, fetchFigures } from '../src/lib/api.ts'
 
@@ -305,7 +307,7 @@ assert.ok(!actions().canFocus && !actions().canExpand)
 assert.ok(!availableActions(read(), 'B').canExpand)
 last().reply(batch('A'))
 await during
-// Load the two actual consumers offline. Only TSX needs JSX transformation.
+// Load the actual consumers offline. Only TSX needs JSX transformation.
 const hooks = registerHooks({
   resolve(specifier, context, next) {
     if (specifier.startsWith('.') && context.parentURL?.endsWith('.tsx')) {
@@ -326,8 +328,15 @@ const hooks = registerHooks({
 })
 const { default: Menu } = await import('../src/components/NodeActionMenu.tsx')
 const { default: Inspector } = await import('../src/components/Inspector.tsx')
+const { StudyPlan } = await import('../src/components/StudyPlan.tsx')
 hooks.deregister()
 globalThis.window = { matchMedia: () => ({ matches: true }) }
+const focusLimit = new RegExp(`<input[^>]*maxlength="${MAX_FOCUS_CHARS}"`, 'i')
+c.open(peers, 'paper')
+const plan = renderToStaticMarkup(createElement(StudyPlan, {
+  plan: selectFrontier(peers), actionsFor: id => availableActions(read(), id), drafts: {},
+}))
+assert.match(plan, focusLimit)
 function enabled(html, label) {
   const buttons = [...html.matchAll(/<button([^>]*)>(.*?)<\/button>/gs)]
   return buttons.some(([, attrs, content]) => (label === 'Go' ? content === label : content.includes(label)) && !attrs.includes('disabled'))
@@ -351,5 +360,6 @@ for (const [extra, strict, expand, explain, focus] of [
   assert.equal(enabled(menu, 'External explain'), explain)
   assert.equal(enabled(inspector, 'add an explanation'), explain)
   assert.equal(enabled(menu, 'Go'), focus)
+  if (focus) assert.match(menu, focusLimit)
 }
 console.log('controller: session authority, retry, revisions, depth and actions passed')

@@ -102,9 +102,11 @@ export async function generate(
   { temperature = 0.2, timeout = UPSTREAM_TIMEOUT_MS, repair = false } = {},
 ): Promise<{ value: unknown } | null> {
   try {
-    let response = await callLlm(config, system, payload, true, temperature, timeout)
+    let useJsonMode = true
+    let response = await callLlm(config, system, payload, useJsonMode, temperature, timeout)
     if ([400, 404, 422].includes(response.status)) {
-      response = await callLlm(config, system, payload, false, temperature, timeout)
+      useJsonMode = false
+      response = await callLlm(config, system, payload, useJsonMode, temperature, timeout)
     }
     if (!response.ok) return null
     const { content } = response
@@ -113,7 +115,7 @@ export async function generate(
     try {
       const retry = await callLlm(config,
         system + '\n上一次输出不是合法 JSON。这次只输出一个合法 JSON 对象，不要 Markdown、不要解释。',
-        payload, true, 0, timeout)
+        payload, useJsonMode, 0, timeout)
       const fixed = retry.ok ? retry.content : null
       return { value: fixed === null ? null : parseJsonLoose(fixed) }
     } catch (err) {

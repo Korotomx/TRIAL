@@ -1,4 +1,5 @@
-import { createController, type Workspace } from '../state/controller.ts'
+import { MAX_FOCUS_CHARS } from '../../functions/app/contract.ts'
+import { createController, retainChecks, type Workspace } from '../state/controller.ts'
 import type { LearningState, WorkspaceDraft } from '../lib/persistence.ts'
 import type { GraphData, GraphNode, Lens } from '../types/graph.ts'
 import { canToggleStep, getSteps, projectMastery } from './derivation.ts'
@@ -19,7 +20,10 @@ function empty(graph: GraphData | null): Present {
 }
 
 function begin(graph: GraphData | null, saved?: Saved): Timeline {
-  if (saved) return { initial: saved.initial, present: saved.present, past: [] }
+  if (saved) {
+    const present = { ...saved.present, ...retainChecks(saved.present.graph, saved.present) }
+    return { initial: saved.initial, present, past: [] }
+  }
   const present = empty(graph)
   if (graph) {
     for (const node of graph.nodes) {
@@ -122,7 +126,7 @@ function advance(state: Timeline, graph: GraphData, initial: boolean): Timeline 
   const edges = new Map(graph.edges.map(e => [e.id, e]))
   const changed = old.edges.filter(e => {
     const updated = edges.get(e.id)
-    return updated?.warrant !== e.warrant || updated.required !== e.required
+    return !updated || updated.warrant !== e.warrant || updated.required !== e.required
   }).map(e => e.id)
   function rebase(base: GraphData) {
     if (base === old) return graph
@@ -135,8 +139,7 @@ function advance(state: Timeline, graph: GraphData, initial: boolean): Timeline 
   function apply(p: Present): Present {
     return revokeDependents(p, {
       graph: rebase(p.graph!), manualMastery: p.manualMastery,
-      edgeChecks: invalidateChecks(p.edgeChecks, changed),
-      contradictionAcks: invalidateChecks(p.contradictionAcks, changed),
+      ...retainChecks(graph, p, changed),
     })
   }
   const present = apply(state.present)
@@ -208,6 +211,7 @@ export function createLearningController(...args: Parameters<typeof createContro
     return transport.expand(...params)
   }
   async function ask(id: string, focus: string, lens?: Lens) {
+    if (focus.trim().length > MAX_FOCUS_CHARS) return false
     const flight = expand(id, { focus, lens })
     if (typeof flight === 'string') return false
     const started = view.operation

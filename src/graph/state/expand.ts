@@ -1,5 +1,5 @@
 import {
-  MAX_CAPTION_CHARS, MAX_CHILDREN, MAX_FIGURES, MAX_FOCUS_CHARS, PREFERRED_CHILDREN,
+  MAX_CAPTION_CHARS, MAX_CHILDREN, MAX_FIGURES, PREFERRED_CHILDREN,
   type ExpandInput, type ExpandMode, type Lens,
 } from '../../../functions/app/contract.ts'
 import type { GraphData } from '../../types/graph.ts'
@@ -32,6 +32,6 @@ export function buildRequest(
     externalDepth: node.externalDepth ?? 0,
     figureCaptions: (graph.figures ?? []).slice(0, MAX_FIGURES)
       .map(f => ({ id: f.id, caption: f.caption.slice(0, MAX_CAPTION_CHARS) })),
-    focus: focus?.trim().slice(0, MAX_FOCUS_CHARS) || undefined,
+    focus: focus?.trim() || undefined,
   }
 }

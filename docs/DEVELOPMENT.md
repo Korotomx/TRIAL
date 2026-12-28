@@ -47,7 +47,7 @@ returns `429 budget_exhausted` with `Retry-After`.
 
 ```bash
 npm run typecheck   # tsc -b
-npm run check       # 24 isolated offline Node checks, aggregated exit code
+npm run check       # 25 isolated offline Node checks, aggregated exit code
 npm run build       # typecheck + production bundle
 ```
 
@@ -55,6 +55,7 @@ CI runs the same three commands on Node 22 and 24. Individual checks:
 
 ```bash
 npm run check:controller      # session cancellation, exact retries, material revisions, initial depth
+npm run check:encapsulation   # save after focus merge, shared prerequisites, draft limits, JSON repair mode
 npm run check:learning-state  # manual mastery, derivation, undo, reset, initial build
 npm run check:evidence-budget # evidence branches, frame roles, shared limits, drop counts
 npm run check:plan            # plan mode: 3-layer spine, orphan reattach, cycles, external nodes
