@@ -6,11 +6,13 @@
 
 Turn any paper, lecture note, or transcript into a study plan backed by a prerequisite graph.
 
-<p><strong>No install. No login. Open the live demo and paste a paper.</strong></p>
+<p><strong>No install. No login. Run it locally, or open the hosted demo when access is available.</strong></p>
 
-<a href="https://prereq-graph-za77za4aexl.qoder.zone/"><img alt="Open the live demo" src="https://img.shields.io/badge/Open%20Live%20Demo-prereq--graph--za77za4aexl.qoder.zone-8B5CF6?style=for-the-badge" /></a>
+<a href="https://prereq-graph-za77za4aexl.qoder.zone/"><img alt="Open the hosted demo" src="https://img.shields.io/badge/Hosted%20Demo-restricted%20access-8B5CF6?style=for-the-badge" /></a>
 
-<p><a href="https://prereq-graph-za77za4aexl.qoder.zone/">Live Demo</a> · <a href="https://github.com/Korotomx/TRIAL/issues/new/choose">Get Help / Report an Issue</a> · <a href="DEPLOY.md">Deploy notes</a> · <a href="docs/DEVELOPMENT.md">Developer docs</a></p>
+<p><a href="https://prereq-graph-za77za4aexl.qoder.zone/">Hosted Demo</a> · <a href="https://github.com/Korotomx/TRIAL/issues/new/choose">Get Help / Report an Issue</a> · <a href="DEPLOY.md">Deploy notes</a> · <a href="docs/DEVELOPMENT.md">Developer docs</a></p>
+
+<sub><strong>Hosted demo status:</strong> currently restricted to invited users while model-cost controls stay in place. The code on <code>main</code> includes the latest LLM budget, pause-switch, and request-guard hardening; run your own copy with the <a href="#self-host-it">Self-host</a> steps below to try it without an account.</sub>
 
 <sub>Built for the 2026 Qoder University Creativity Competition · StudyHack track</sub>
 
@@ -27,7 +29,7 @@ Turn any paper, lecture note, or transcript into a study plan backed by a prereq
 
 ## Try it now
 
-1. Open the **[Live Demo](https://prereq-graph-za77za4aexl.qoder.zone/)** — no account, no install, nothing to configure.
+1. Open the **[Hosted Demo](https://prereq-graph-za77za4aexl.qoder.zone/)** if you have access (currently restricted to invited users) — or run your own copy with the **[Self-host it](#self-host-it)** steps; no account is needed either way.
 2. Need material? Open **Built-in examples** under the text box and pick one (no API call needed), or paste any paper abstract / lecture notes / transcript.
 3. Press **Extract targets**, choose a goal, then **Build the graph**. You land on **Study Plan** with what to learn now, next, and later.
 
@@ -154,6 +156,7 @@ node dev/real-stub.mjs               # deterministic stub + local Deno launcher 
 
 ## Troubleshooting & help
 
+- **Hosted demo requires access** — The hosted demo is currently restricted to invited users to protect the owner's model quota; run locally via the Self-host steps or use the source locally.
 - **`403 BOT_DETECTED`** — The Qoder gateway blocks headless browsers; run live tests with headed Chrome.
 - **`503` from `/targets` or `/expand`** — Check `/functions/v1/app/health`. `llmConfigured` indicates whether the three required settings are present. `llmEnabled` indicates whether the pause switch is off. Health stays available during a pause.
 - **`/functions/...` returns `404` locally** — Ensure the Vite proxy target points to a deployed instance or your local functions server.
