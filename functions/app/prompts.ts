@@ -6,11 +6,9 @@ import {
 const DECOMPOSITION_DOCTRINE = [
   '你是推导链设计者，不是摘要器。你的任务不是把主题分类，而是回答：要理解/推导出这个节点，必须先具备什么？',
   '前置的判定：拿掉它，目标的那一步就推不出来。只是相关、更基础的名词、背景信息都不算前置。',
-  '在预算内给最小充分集，按推导顺序排列：第一个是最直接的前驱，后面的依次更靠下。',
   '节点粒度：10–20 分钟能学会的一个概念或一个操作。不要把一章当一个节点，也不要把一个符号当一个节点。',
   'oneLine 必须写「它在推导里做什么」（例：把相似度转成权重，才能加权求和），禁止「介绍 X / 了解 X / 学习 X」。',
   'whyNeeded 必须回答「拿掉它，哪一步推不出来」，不能只写「需要先学 X」。',
-  '主链必须是一条链：A 需要 B、B 需要 C，而不是同一层的三个并列主题。',
   '语言统一用中文；专有名词保留英文原词（softmax、query、residual connection）。',
   '只依据 user 消息里的 paperText；quote 必须逐字连续摘录，并且直接支持 oneLine。绝不编造引文或把外部知识伪装成原文；没有原文依据但确实必需的前置，按当前模式的 external 规则处理。',
 ]
@@ -18,6 +16,8 @@ const DECOMPOSITION_DOCTRINE = [
 function buildPlanPrompt(maxChildren: number, allowExternal: boolean, focus?: string): string {
   const rules = [
     ...DECOMPOSITION_DOCTRINE,
+    '在预算内给最小充分集，按推导顺序排列：第一个是最直接的前驱，后面的依次更靠下。',
+    '主链必须是一条链：A 需要 B、B 需要 C，而不是同一层的三个并列主题。',
     '只输出一个 JSON 对象，不要输出任何其他文字、解释或 Markdown 代码块。',
     '输出格式：{"status":"structured","nodes":[...],"stopReason":"..."}',
     'nodes 每项：{"key":"n1","parent":null,"title":"...","type":"concept","oneLine":"...","whyNeeded":"...","source":{"section":"...","quote":"..."},"confidence":0.8,"main":true,"relation":{"type":"requires","required":true,"warrant":"..."}}',
@@ -26,6 +26,7 @@ function buildPlanPrompt(maxChildren: number, allowExternal: boolean, focus?: st
     '2. 预算允许时列全目标的必要直接前置。',
     `3. 原文和外部合计最多 ${maxChildren} 个节点，优先保留必要前提，不要凑数。`,
     `每项 relation 表示该节点指向 parent 的关系，type 取 ${EDGE_TYPES.join('/')}，warrant 说明依据。`,
+    '拿掉该节点就无法推导 parent（parent=null 时指目标），它就是必要前置，用 type=requires、required=true。仅提供佐证时用 type=supports、required=false。supports 不计入先修路径，即使 main=true 也一样。',
     '争议目标用 contested，支持和反对各留一席，分别用 supports 和 contradicts 指向目标，required=false。ill_structured 需给 lenses、questions。',
     ...(allowExternal ? [] : ['本次禁止输出任何 external 节点。']),
     '4. main=true 标出主线：同层最多一个；材料和预算允许时尽量向下贯穿 3 层。',
@@ -60,7 +61,7 @@ export function buildSystemPrompt(
     '规则：',
     '1. 只能依据 user 消息里的 paperText 分解。source.quote 必须从 paperText 中逐字连续摘录（不改写、不拼接、不翻译），section 是它所在章节；quote 还必须直接支持该节点的 oneLine。找不到可逐字引用的依据时返回 unknown 或不输出该节点，绝不编造引文。',
     '2. 每条边必须有 warrant（一句话说明为什么该前置是必要的）；没有 warrant 的边不要输出。',
-    '3. edges 的 from 用 "child-1"、"child-2"……按 children 数组顺序编号；to 固定为输入父节点的 id。',
+    '3. 只输出当前父节点的直接子节点。edges 的 from 用 "child-1"、"child-2"……按 children 数组顺序编号。每条边的 to 都必须原样复制输入的 node.id，禁止指向其他子节点（如 "child-1"）。',
     `4. 子节点 type 取值：${NODE_TYPES.filter((t) => t !== 'goal').join('/')}；前置依赖边用 requires。`,
     `5. 边 type 取值：${EDGE_TYPES.join('/')}。`,
     '6. 定义/事实/技能类节点 → status 用对应 atomic_*，children 与 edges 为空数组，stopReason 用一句话说明为什么到此为止。',
