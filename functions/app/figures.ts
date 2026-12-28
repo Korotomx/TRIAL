@@ -119,10 +119,9 @@ async function fetchArxivFigures(arxivId: string): Promise<FigureRef[]> {
   return []
 }
 
-export async function fetchFiguresResponse(request: Request, headers: Record<string, string>): Promise<Response> {
+export async function fetchFiguresResponse(text: string, headers: Record<string, string>): Promise<Response> {
   let body: Record<string, unknown> | null = null
   try {
-    const text = await request.text()
     if (text.length <= 4_000) body = JSON.parse(text) as Record<string, unknown>
   } catch {
     body = null

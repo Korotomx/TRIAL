@@ -173,17 +173,7 @@ function check(kind: LimitKind, ip: string): LimitDecision {
   }
 }
 
-function isBypass(request: Request): boolean {
-  const configured = Deno.env.get('RATE_LIMIT_BYPASS')
-  if (!configured) return false
-  const supplied = request.headers.get('x-internal-key')
-  return supplied !== null && supplied.length === configured.length && supplied === configured
-}
-
 function checkRequest(kind: LimitKind, request: Request): LimitDecision {
-  if (isBypass(request)) {
-    return { ok: true, release: () => {} }
-  }
   return check(kind, clientIp(request))
 }
 

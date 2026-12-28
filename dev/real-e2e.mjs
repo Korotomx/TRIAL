@@ -127,8 +127,9 @@ async function reject(label, path, input, status = 400, error = 'invalid_input')
 async function main() {
   const paper = await readFile('PAPER_TEXT.md', 'utf8')
   await run('health', async () => {
-    check('handler identity', isDeepStrictEqual(await request('health'),
-      { ok: true, service: 'prereq', mode: 'sites-function' }))
+    const health = await request('health')
+    check('handler identity', health.ok === true && health.service === 'prereq' &&
+      health.mode === 'sites-function' && health.llmConfigured === true && health.llmEnabled === true)
   })
   await run('targets', async () => {
     const data = await request('targets', { paperText: paper })

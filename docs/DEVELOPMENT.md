@@ -25,11 +25,29 @@ demo deployment and spends that demo's quota. Production builds with
 `npm run build` write to `dist/`. `functions/app/index.ts` is the Qoder Sites
 entrypoint; `functions/app/serve.ts` is the same handler with a local port.
 
+## Request guards
+
+Use `PORT` to change the local functions port and update `TRIAL_FUNCTIONS_URL` to match.
+POST JSON with `Content-Type: application/json` (charset allowed). The handler
+rejects requests over 2,000,000 bytes before JSON parsing, including streamed
+requests. An Origin must match the request origin or a comma-separated entry
+in `ALLOWED_ORIGINS`. Loopback hosts accept local loopback origins across ports.
+Non-browser clients may omit Origin.
+
+`LLM_DISABLED=1` or `true` pauses all three POST routes. GET `/health` still
+reports configuration presence (`llmConfigured`) and switch state (`llmEnabled`).
+By default, each model attempt has `LLM_MAX_TOKENS=3000` and a request has
+`LLM_MAX_ATTEMPTS_PER_REQUEST=12` across generation, retries and follow-up calls.
+Each instance has a 24-hour window with `LLM_DAILY_TOKEN_BUDGET=500000` and
+`LLM_DAILY_CALL_BUDGET=300`. The input character count plus the output cap is
+reserved until usage is reported. Restarts clear the counters. Budget denial
+returns `429 budget_exhausted` with `Retry-After`.
+
 ## Checks
 
 ```bash
 npm run typecheck   # tsc -b
-npm run check       # 23 isolated offline Node checks, aggregated exit code
+npm run check       # 25 isolated offline Node checks, aggregated exit code
 npm run build       # typecheck + production bundle
 ```
 
@@ -37,6 +55,7 @@ CI runs the same three commands on Node 22 and 24. Individual checks:
 
 ```bash
 npm run check:controller      # session cancellation, exact retries, material revisions, initial depth
+npm run check:encapsulation   # save after focus merge, shared prerequisites, draft limits, JSON repair mode
 npm run check:learning-state  # manual mastery, derivation, undo, reset, initial build
 npm run check:evidence-budget # evidence branches, frame roles, shared limits, drop counts
 npm run check:plan            # plan mode: 3-layer spine, orphan reattach, cycles, external nodes
@@ -44,6 +63,7 @@ npm run check:frame           # explanation-frame fallback
 npm run check:verify          # citation verification
 npm run check:expand          # main expansion path
 npm run check:rate            # rate limiting
+npm run check:llm-guard       # offline fetch counts, budgets, pause switch, origins and body limits
 npm run check:model-output    # prompt relation rules (requires vs supports, children parent edges) + export path
 npm run check:ui              # mini graph, 390px layout and reduced motion (CDP)
 npm run smoke:live            # public smoke test

@@ -8,7 +8,8 @@ export function llmConfig() {
   const model = Deno.env.get('LLM_MODEL')
   if (!apiKey || !baseUrl || !model) return null
   const judgeModel = Deno.env.get('LLM_JUDGE_MODEL')?.trim() || model
-  return { apiKey, baseUrl, model, judgeModel }
+  // One config per request. The judge's shallow copy shares this counter.
+  return { apiKey, baseUrl, model, judgeModel, attempts: { used: 0 } }
 }
 
 export type LlmConfig = NonNullable<ReturnType<typeof llmConfig>>

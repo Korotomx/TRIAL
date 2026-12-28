@@ -49,23 +49,18 @@ export function nextTopUp(
 ): Decision {
   const distances = depthFromGoal(graph)
   const byId = new Map(graph.nodes.map(n => [n.id, n]))
-  const suppressed = new Set<string>()
-  const queue: string[] = []
-  for (const candidate of graph.nodes) {
-    const mark = mastery[candidate.id] ?? candidate.mastery
-    if (mark === 'known' || mark === 'skip') {
-      suppressed.add(candidate.id)
-      queue.push(candidate.id)
-    }
-  }
+  // Only satisfied paths stop here. Another open parent can still demand the same child.
+  const needed = new Set<string>()
+  const queue = [graph.nodes.find(n => n.type === 'goal')!]
   while (queue.length) {
-    const id = queue.pop()!
+    const parent = queue.pop()!
+    const mark = mastery[parent.id] ?? parent.mastery
+    if (mark === 'known' || mark === 'skip' || needed.has(parent.id)) continue
+    needed.add(parent.id)
     for (const edge of graph.edges) {
-      if (edge.to === id && isPrerequisiteEdge(edge, byId.get(edge.from), byId.get(edge.to)) &&
-          !suppressed.has(edge.from)) {
-        suppressed.add(edge.from)
-        queue.push(edge.from)
-      }
+      if (edge.to !== parent.id) continue
+      const child = byId.get(edge.from)!
+      if (isPrerequisiteEdge(edge, child, parent)) queue.push(child)
     }
   }
   let depth = 0
@@ -74,7 +69,7 @@ export function nextTopUp(
     const d = distances.get(candidate.id)
     if (d === undefined) continue
     if (candidate.external || candidate.childrenLoaded || candidate.status !== 'structured' ||
-        candidate.type === 'goal' || suppressed.has(candidate.id)) continue
+        candidate.type === 'goal' || !needed.has(candidate.id)) continue
     depth = Math.max(depth, d)
     if (tried.has(candidate.id)) continue
     const best = node ? distances.get(node.id)! : -1

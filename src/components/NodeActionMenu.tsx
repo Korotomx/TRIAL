@@ -1,4 +1,5 @@
 import { useEffect, type ReactNode } from 'react'
+import { MAX_FOCUS_CHARS } from '../../functions/app/contract'
 import type { Actions } from '../state/availableActions'
 import type { GraphNode, NodeType } from '../types/graph'
 
@@ -150,7 +151,7 @@ export default function NodeActionMenu({
                 id={`node-focus-${node.id}`}
                 value={focus}
                 onChange={(e) => setFocus(e.target.value)}
-                maxLength={180}
+                maxLength={MAX_FOCUS_CHARS}
                 placeholder="What do you want to understand?"
                 className="field h-9 min-w-0 flex-1 text-[12px]"
               />

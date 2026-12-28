@@ -67,13 +67,12 @@ async function complete(first: Answer, input: ExpandInput, config: LlmConfig, dr
   }
 }
 
-export async function expand(request: Request, headers: Record<string, string>): Promise<Response> {
+export async function expand(text: string, headers: Record<string, string>): Promise<Response> {
   const error = (error: string, status = 400) => Response.json({ ok: false, error }, { status, headers })
   const config = llmConfig()
   if (!config) return error('service_not_configured', 503)
   let input
   try {
-    const text = await request.text()
     if (text.length <= MAX_BODY_CHARS) input = parseExpandInput(JSON.parse(text))
   } catch {
     return error('invalid_input')

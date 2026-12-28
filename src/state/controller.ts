@@ -1,12 +1,13 @@
 import {
-  INITIAL_NODE_CAP, MAX_TOP_UPS, MAX_EXTERNAL_DEPTH, MAX_EXTERNAL_TOTAL,
+  INITIAL_NODE_CAP, MAX_TOP_UPS, MAX_EXTERNAL_DEPTH, MAX_EXTERNAL_TOTAL, MAX_FOCUS_CHARS,
   type ExpandInput, type ExpandResponse, type Lens,
 } from '../../functions/app/contract.ts'
 import { GraphValidationError } from '../../functions/app/validateGraph.ts'
 import { depthFromGoal, externalDepths, nextTopUp } from '../graph/state/depth.ts'
 import { buildRequest } from '../graph/state/expand.ts'
-import { invalidateChecks, merge } from '../graph/state/merge.ts'
-import type { GraphData, GraphNode, MicroData } from '../types/graph.ts'
+import { canDeriveEdge } from '../graph/derivation.ts'
+import { merge } from '../graph/state/merge.ts'
+import type { GraphData, GraphEdge, GraphNode, MicroData } from '../types/graph.ts'
 import type { expandNode, fetchFigures } from '../lib/api.ts'
 import { availableActions } from './availableActions.ts'
 
@@ -70,6 +71,26 @@ function snapshot({ graph, mastery, derived, edgeChecks, contradictionAcks }: Pr
   return { graph, mastery, derived, edgeChecks, contradictionAcks }
 }
 
+type CheckKey = 'edgeChecks' | 'contradictionAcks'
+
+function acceptsCheck(key: CheckKey, edge: GraphEdge | undefined, nodes: Map<string, GraphNode>) {
+  if (!edge) return false
+  return key === 'contradictionAcks' ? edge.type === 'contradicts' : canDeriveEdge(edge, nodes)
+}
+
+/** @internal A parent status change can invalidate a step without changing the edge. */
+export function retainChecks(
+  graph: GraphData | null, state: Pick<Learning, CheckKey>, changed: readonly string[] = [],
+) {
+  const nodes = new Map(graph?.nodes.map(n => [n.id, n]))
+  const edges = new Map(graph?.edges.map(e => [e.id, e]))
+  for (const id of changed) edges.delete(id)
+  function retain(key: CheckKey) {
+    return Object.fromEntries(Object.entries(state[key]).filter(([id]) => acceptsCheck(key, edges.get(id), nodes)))
+  }
+  return { edgeChecks: retain('edgeChecks'), contradictionAcks: retain('contradictionAcks') }
+}
+
 function applyBatch(present: Present, step: Step, response: ExpandResponse) {
   const graph = present.graph!
   const { intent, stage } = step
@@ -86,8 +107,7 @@ function applyBatch(present: Present, step: Step, response: ExpandResponse) {
   const next: Present = {
     graph: result.graph,
     mastery: { ...present.mastery, ...Object.fromEntries(result.added.map(n => [n.id, n.mastery])) },
-    edgeChecks: invalidateChecks(present.edgeChecks, result.changedEdges),
-    contradictionAcks: invalidateChecks(present.contradictionAcks, result.changedEdges),
+    ...retainChecks(result.graph, present, result.changedEdges),
     derived: present.derived,
   }
   return { next, result }
@@ -128,7 +148,7 @@ export function createController(
     text = body
     baseline = graph
     history = []
-    const present = saved ? snapshot({ ...saved, graph }) : fresh(graph)
+    const present = saved ? snapshot({ ...saved, graph, ...retainChecks(graph, saved) }) : fresh(graph)
     publish({ ...present, mode, strict, operation: idle(), drafts: {}, report: null })
   }
   function remember() {
@@ -140,7 +160,11 @@ export function createController(
     delete derived[id]
     publish({ mastery: { ...state.mastery, [id]: value }, derived })
   }
-  function toggle(key: 'edgeChecks' | 'contradictionAcks', id: string) {
+  function toggle(key: CheckKey, id: string) {
+    const graph = state.graph
+    if (!graph) return
+    const edge = graph.edges.find(e => e.id === id)
+    if (!acceptsCheck(key, edge, new Map(graph.nodes.map(n => [n.id, n])))) return
     remember()
     const checks = { ...state[key] }
     if (checks[id]) delete checks[id]
@@ -289,6 +313,7 @@ export function createController(
   }
   function expand(parent: string, options: { lens?: Lens; focus?: string } = {}) {
     const focus = options.focus?.trim() || undefined
+    if (focus && focus.length > MAX_FOCUS_CHARS) return 'unavailable'
     const lens = options.lens ?? state.graph?.lens
     const op = state.operation
     if (active) {

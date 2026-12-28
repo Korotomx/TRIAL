@@ -48,7 +48,7 @@ async function expand(mode, model) {
     return Response.json({ choices: [{ message: { content } }] })
   }
   const response = await handler(new Request('https://local.test/expand', {
-    method: 'POST', body: JSON.stringify(input),
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
   }))
   return { input, status: response.status, body: await response.json(), generations }
 }

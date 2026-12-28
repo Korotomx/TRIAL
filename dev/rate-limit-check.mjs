@@ -100,15 +100,22 @@ assert.equal(eleventh.status, 429)
 assert.equal((await body(eleventh)).error, 'rate_limited')
 assert.ok(Number(eleventh.headers.get('retry-after')) > 0, 'Retry-After present')
 
-// 2) A valid x-internal-key bypasses limits and does not consume counts.
+// 2) A matching legacy header consumes quota and cannot bypass an exhausted limit.
 limiter.resetForTests()
 env.set('RATE_LIMIT_BYPASS', 'demo-bypass')
-for (let i = 1; i <= 11; i += 1) {
+const beforeLegacy = upstreamCalls
+for (let i = 1; i <= 10; i += 1) {
   const response = await handler(targetsRequest('198.51.100.11', 'demo-bypass'))
-  assert.equal(response.status, 200, `bypass call ${i}`)
+  assert.equal(response.status, 200, `legacy header call ${i}`)
 }
-const afterBypass = await handler(targetsRequest('198.51.100.11'))
-assert.equal(afterBypass.status, 200, 'bypassed calls were not counted')
+assert.equal(upstreamCalls, beforeLegacy + 10)
+for (const key of ['demo-bypass', undefined]) {
+  const rejected = await handler(targetsRequest('198.51.100.11', key))
+  assert.equal(rejected.status, 429)
+  assert.deepEqual(await body(rejected), { ok: false, error: 'rate_limited' })
+  assert.ok(Number(rejected.headers.get('retry-after')) > 0)
+  assert.equal(upstreamCalls, beforeLegacy + 10)
+}
 env.delete('RATE_LIMIT_BYPASS')
 
 // 3) Different IPs have independent buckets.

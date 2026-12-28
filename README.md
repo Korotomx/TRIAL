@@ -125,7 +125,16 @@ Keys are read server-side only and never shipped to the browser. In Qoder Sites 
 | `LLM_BASE_URL` | Yes | API base URL |
 | `LLM_MODEL` | Yes | Primary model |
 | `LLM_JUDGE_MODEL` | No | Faster model for citation judging (falls back to `LLM_MODEL`) |
-| `RATE_LIMIT_BYPASS` | No | Value for the `x-internal-key` header to bypass rate limits |
+| `LLM_MAX_TOKENS` | No | Output token cap per upstream attempt (default 3000) |
+| `LLM_MAX_ATTEMPTS_PER_REQUEST` | No | Upstream attempts per request, including fallback, repair, judging, frame and forced external generation (default 12) |
+| `LLM_DAILY_TOKEN_BUDGET` | No | Estimated tokens per instance per 24 hours (default 500000) |
+| `LLM_DAILY_CALL_BUDGET` | No | Upstream attempts per instance per 24 hours (default 300) |
+| `LLM_DISABLED` | No | Set to `1` or `true` to pause targets, expand and figures (default off) |
+| `ALLOWED_ORIGINS` | No | Comma-separated additional exact origins, including scheme and port if applicable (default empty) |
+
+Use positive integers for the four budget settings. Each attempt reserves the prompt character count plus the output cap before sending. A reported `usage.total_tokens` replaces that estimate. A request that cannot fit receives `429 budget_exhausted` with `Retry-After`. The 24-hour window starts with the first attempt. Counters live in memory, reset on restart and are independent across instances.
+
+POST requests require `application/json` and at most 2,000,000 bytes. Browsers must use the same origin or an explicitly allowed origin. Local loopback hosts may use different loopback ports. Clients without an Origin header are accepted.
 
 Optional rate-limit overrides: `RATE_TARGETS_PER_HOUR=10`, `RATE_TARGETS_PER_DAY=30`,
 `GLOBAL_TARGETS_PER_DAY=150`, `RATE_EXPAND_PER_HOUR=60`, `RATE_EXPAND_PER_DAY=200`,
@@ -146,7 +155,7 @@ node dev/real-stub.mjs               # deterministic stub + local Deno launcher 
 ## Troubleshooting & help
 
 - **`403 BOT_DETECTED`** — The Qoder gateway blocks headless browsers; run live tests with headed Chrome.
-- **`500` from `/targets` or `/expand`** — Verify that `LLM_API_KEY`, `LLM_BASE_URL`, and `LLM_MODEL` are configured in Function secrets.
+- **`503` from `/targets` or `/expand`** — Check `/functions/v1/app/health`. `llmConfigured` indicates whether the three required settings are present. `llmEnabled` indicates whether the pause switch is off. Health stays available during a pause.
 - **`/functions/...` returns `404` locally** — Ensure the Vite proxy target points to a deployed instance or your local functions server.
 - **Something else** — [Open an issue](https://github.com/Korotomx/TRIAL/issues/new/choose) with the URL, browser, what you pasted, and any console error. A bug-report template asks for exactly that.
 
