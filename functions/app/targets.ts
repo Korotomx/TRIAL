@@ -104,14 +104,13 @@ function validateTargetsOutput(raw: unknown): TargetsOutput | null {
   return { candidates, recommended }
 }
 
-export async function extractTargetsResponse(request: Request, headers: Record<string, string>): Promise<Response> {
+export async function extractTargetsResponse(text: string, headers: Record<string, string>): Promise<Response> {
   const config = llmConfig()
   if (!config) {
     return Response.json({ ok: false, error: 'service_not_configured' }, { status: 503, headers })
   }
   let paperText: string | null = null
   try {
-    const text = await request.text()
     if (text.length <= MAX_BODY_CHARS) {
       const raw = JSON.parse(text) as Record<string, unknown>
       if (typeof raw === 'object' && raw !== null && withinLimit(raw.paperText, MAX_PAPER_CHARS)) {

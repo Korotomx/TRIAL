@@ -37,7 +37,9 @@ async function run(first, extra = {}, frame = [], forced = batch([])) {
       : payload.forceExternal ? forced : first
     return Response.json({ choices: [{ message: { content: JSON.stringify(answer) } }] })
   }
-  const response = await handler(new Request('https://local.test/app/expand', { method: 'POST', body: JSON.stringify(body) }))
+  const response = await handler(new Request('https://local.test/app/expand', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  }))
   const data = await response.json()
   if (data.ok) assert.ok(api.isExpandResponse(data, body), 'client must accept server response')
   return data
@@ -215,7 +217,7 @@ test('JSON syntax gets one repair, ambiguous structure gets none, raw output sta
       return Response.json({ choices: [{ message: { content } }] })
     }
     const response = await handler(new Request('https://local.test/app/expand', {
-      method: 'POST', body: JSON.stringify({ ...input, mode: 'plan' }),
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...input, mode: 'plan' }),
     }))
     assert.equal(calls, attempts)
     assert.equal(response.status, 400)

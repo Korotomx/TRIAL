@@ -43,4 +43,7 @@ curl -sS -X POST https://prereq-graph-za77za4aexl.qoder.zone/functions/v1/app/ex
 
 - `LLM_API_KEY` / `LLM_BASE_URL` / `LLM_MODEL`：必需。
 - `LLM_JUDGE_MODEL`：可选。引文语义核验单独用的模型（建议用更快的），缺省回退 `LLM_MODEL`。
-- `RATE_LIMIT_BYPASS`：可选。配置后，请求头 `x-internal-key` 与之相等时跳过限流（仅用于自测/演示）。
+- `LLM_DISABLED` 设为 `1` 或 `true` 后，`/targets`、`/expand`、`/figures` 返回 503 `service_disabled`。通过 `/functions/v1/app/health` 检查必需配置是否齐全（`llmConfigured`）和开关是否开启服务（`llmEnabled`）。停服时健康检查仍返回 200。
+- `LLM_MAX_TOKENS=3000` 和 `LLM_MAX_ATTEMPTS_PER_REQUEST=12` 分别限制单次输出和单个业务请求的实际上游调用数，回退、修复和核验也计入。
+- `LLM_DAILY_TOKEN_BUDGET=500000` 和 `LLM_DAILY_CALL_BUDGET=300` 为单实例 24 小时默认预算。调用前按输入字符数加输出上限预留，响应中有 `usage.total_tokens` 时按实结算。预算不足返回 429 `budget_exhausted` 和 `Retry-After`。实例重启会清零，多实例各自计数，仍需监控供应商账单。
+- `ALLOWED_ORIGINS` 默认留空。若代理导致站点同源请求收到 403 `forbidden_origin`，先核对转发的 URL 和 Origin，再按需填入可信来源（含协议和非默认端口，逗号分隔，不带路径）。
