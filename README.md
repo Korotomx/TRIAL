@@ -21,7 +21,7 @@ Turn any paper, lecture note, or transcript into a study plan backed by a prereq
 ![Tailwind](https://img.shields.io/badge/Tailwind-4-06B6D4?logo=tailwindcss&logoColor=white)
 ![Deno](https://img.shields.io/badge/Deno-Functions-000000?logo=deno&logoColor=white)
 
-<img src="evidence/landing-1440-top.png" alt="Backward landing page" width="100%" />
+<img src="evidence/landing-1440.png" alt="Backward landing page" width="100%" />
 
 </div>
 
@@ -51,9 +51,9 @@ Your material and progress stay in your browser's local storage; each new goal g
 
 ![Backward study plan view](evidence/study-plan-1440.png)
 
-| Transformer example (Graph) | 52-page PDF (Graph) |
-|---|---|
-| ![Transformer example dependency graph](evidence/swarm-graph-after-1440.png) | ![52-page PDF dependency graph](evidence/live-pdf-graph-1440.png) |
+![Backward graph view](evidence/graph-1440.png)
+
+<p align="center"><img src="evidence/study-plan-390.png" alt="Backward study plan at 390px" width="320" /></p>
 
 ## Use it in five steps
 
@@ -109,7 +109,7 @@ flowchart LR
 Backward is an online web app: a static React build plus a Deno function. To run your own copy:
 
 1. Run `npm run build` — output is written to `dist/`.
-2. Publish `dist/` and `functions/` to [Qoder Sites](https://qoder.zone/) (or any host that serves static files and Deno functions).
+2. Publish `dist/` and `functions/app/` to [Qoder Sites](https://qoder.zone/) (or any host that serves static files and Deno functions). The function directory must be the one containing `index.ts` (`webDirectory=dist`, `functionDirectory=functions/app`).
 3. Configure the secrets below, then verify `/functions/v1/app/health`, `/targets`, and `/expand`.
 4. Open the public URL in a private window and check the layout at 390px width.
 
@@ -131,6 +131,18 @@ Optional rate-limit overrides: `RATE_TARGETS_PER_HOUR=10`, `RATE_TARGETS_PER_DAY
 `GLOBAL_TARGETS_PER_DAY=150`, `RATE_EXPAND_PER_HOUR=60`, `RATE_EXPAND_PER_DAY=200`,
 `GLOBAL_EXPAND_PER_DAY=600`, `RATE_FIGURES_PER_HOUR=20`.
 
+## Checks
+
+```bash
+npm run typecheck && npm run check && npm run build
+node dev/model-output-check.mjs      # prompt/relation regression (included in npm run check)
+npm run smoke:live -- https://prereq-graph-za77za4aexl.qoder.zone --expect-version backward
+node dev/real-e2e.mjs                # full real-endpoint flow against local functions server + .env
+node dev/real-stub.mjs               # deterministic stub + local Deno launcher (HTTP path)
+```
+
+`dev/real-e2e.mjs` defaults to `BASE_URL=http://127.0.0.1:8787`; start the local functions server first. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for individual checks and environment details.
+
 ## Troubleshooting & help
 
 - **`403 BOT_DETECTED`** — The Qoder gateway blocks headless browsers; run live tests with headed Chrome.
@@ -140,7 +152,7 @@ Optional rate-limit overrides: `RATE_TARGETS_PER_HOUR=10`, `RATE_TARGETS_PER_DAY
 
 ## Limits
 
-- **Conservative citation checks:** Strict verification can occasionally drop valid nodes. Orphans are reattached automatically, though the resulting tree may not be perfect.
+- **Conservative citation checks:** Strict verification can occasionally drop valid nodes. Orphans are reattached automatically, though the resulting tree may not be perfect. When the judge returns no verdict, citations stay marked `unchecked` instead of blocking the node.
 - **External knowledge:** Nodes labeled as external do not come from the uploaded material.
 - **Scope:** Backward maps prerequisite dependencies; it does not evaluate whether an argument itself is sound.
 - **Stateless backend:** No user accounts or database. Rate limits act as anti-abuse counters stored in memory per function instance.
@@ -153,4 +165,4 @@ Optional rate-limit overrides: `RATE_TARGETS_PER_HOUR=10`, `RATE_TARGETS_PER_DAY
 
 ---
 
-<sub>Models: any OpenAI-compatible endpoint via `LLM_MODEL`; development was driven by DeepSeek Flash 4.1 and Qwen 3.8.</sub>
+<sub>The live demo runs on any OpenAI-compatible endpoint via `LLM_MODEL`; the current deployment is configured for DeepSeek Flash (`deepseek-flash`).</sub>

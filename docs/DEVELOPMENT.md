@@ -29,7 +29,7 @@ entrypoint; `functions/app/serve.ts` is the same handler with a local port.
 
 ```bash
 npm run typecheck   # tsc -b
-npm run check       # 22 isolated offline Node checks, aggregated exit code
+npm run check       # 23 isolated offline Node checks, aggregated exit code
 npm run build       # typecheck + production bundle
 ```
 
@@ -44,9 +44,21 @@ npm run check:frame           # explanation-frame fallback
 npm run check:verify          # citation verification
 npm run check:expand          # main expansion path
 npm run check:rate            # rate limiting
+npm run check:model-output    # prompt relation rules (requires vs supports, children parent edges) + export path
 npm run check:ui              # mini graph, 390px layout and reduced motion (CDP)
 npm run smoke:live            # public smoke test
 ```
+
+### Real-endpoint acceptance
+
+With `.env` configured and the local functions server running on `:8787`:
+
+```bash
+node dev/real-e2e.mjs     # targets -> plan rounds -> children/focus -> error paths -> export
+node dev/real-stub.mjs    # deterministic local OpenAI-compatible stub + real Deno handler over HTTP
+```
+
+`dev/real-e2e.mjs` accepts `BASE_URL` (default `http://127.0.0.1:8787`) and writes evidence under `.scratch/trial-live-acceptance/`. `dev/real-stub.mjs` needs no credentials and can also be run with `--direct` for an in-process Deno check.
 
 `npm run check:ui` runs on Windows with Google Chrome installed and the local
 dev server at `http://localhost:5173/` (override with `UI_URL`).
