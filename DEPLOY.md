@@ -4,20 +4,22 @@
 |---|---|---|---|
 | 2026-11-21 | v0.1 静态图 | https://prereq-graph-za77za4aexl.qoder.zone/ | 公开访问；无痕免登录；HTTP 200；控制台无错误 |
 | 2026-11-22 | v0.2 Backward | https://prereq-graph-za77za4aexl.qoder.zone/ | 公网 `<title>Backward</title>`；live smoke 4/4；390 真视口无横向滚动 |
+| 2026-12-28 | v0.5 Study Plan + 真实 LLM 修复 | https://prereq-graph-za77za4aexl.qoder.zone/ | 资产与本地 dist 一致；live smoke 4/4；真实 DeepSeek 配置已更新；本地真实后端浏览器 QA 13/13 |
 
-## 当前发布（2026-11-22）
+## 当前发布（2026-12-28）
 
-- 分支 / commit：`feat/backward-pixel-ui` @ tag `v0.2-backward`（含 `5e568c6`；设计基线 `69ac98e`）
-- 构建：Windows `npm run build`，输出 `dist`；functions 目录 `functions`
+- 分支 / commit：`main` @ `fa2b0d0`（PR #2 `verify/real-llm-acceptance` 合并；含 PR #1 `refurb/backward-fix` 的 Study Plan/持久化/prompt 修复）
+- 构建：WSL Node 26 `npm run build`，输出 `dist`；functions 目录 `functions/app`
+- 发布：`qoderclicn sites prepare_site` → `publish_site`（actionId `a626e0aa-763c-465e-bad6-e459269cbba9`，publishOperationId `01a2bb05-54bf-7a46-a127-4be32d4d55cf`，verificationOperationId `01a2bb05-0151-78f8-a01c-d5e5bb02a6be`）
 - 公网：https://prereq-graph-za77za4aexl.qoder.zone/
 - 站点名：Backward
-- 验证：live smoke 4/4（health / targets / expand / states，带 `--expect-version backward`）；390 真视口 `scrollWidth=390`；默认输入框为空
-- 发布记录：deployment `01a201f4-ddb7-7859-8e37-c4078d55f770`，release `01a201f5-0ac8-791b-b8a8-b872064ff332`
+- Secrets：2026-12-28 更新为 DeepSeek `https://api.deepseek.com/v1` + `deepseek-flash`（新 key）
+- 验证：live smoke 4/4（health / targets / expand / states，带 `--expect-version backward`）；公网 `assets/index-DY-iB_8a.js`、`assets/index-oGTHjCzN.css` 与本地 dist 一致；真实后端浏览器 QA 13/13（Study Plan 默认视图、行内展开、标懂、Graph、刷新恢复、390px 无横向滚动、0 控制台错误）
 
 ## 上一版与回滚
 
-- 上一版：v0.1 静态图，deployment `01a1fe63-29a4-752b-bfa3-d61136ac7ee2`，release `01a1fe63-430a-737f-9daa-27171799d69a`
-- 回滚：在 Qoder Sites 的发布历史里选择上一版 release 重新发布；或切回对应 commit 后重新构建发布
+- 上一版：v0.2 Backward（2026-11-22，deployment `01a201f4-ddb7-7859-8e37-c4078d55f770`，release `01a201f5-0ac8-791b-b8a8-b872064ff332`）；更早 v0.1 静态图，deployment `01a1fe63-29a4-752b-bfa3-d61136ac7ee2`，release `01a1fe63-430a-737f-9daa-27171799d69a`
+- 回滚：在 Qoder Sites 的发布历史里选择上一版 release 重新发布；或切回对应 commit（例如 `31b60e4`）后重新构建发布
 
 ## expand 冒烟测试（P7.5 起需要 paperText）
 
